@@ -258,6 +258,7 @@ Mô hình dịch vụ IaaS/PaaS/SaaS, microservices và container, scalability, 
 - Người 2: role C và phần Analytics, cảnh báo, dashboard của B.
 - Cắt MinIO, edge gateway và mô hình ML khỏi phạm vi chính.
 
+
 ### 9.3. Nếu chỉ có 6 tuần
 
 Nén tuần 1–2 thành một tuần, gộp tuần 6–7 thành một tuần, giữ nguyên các mốc M0 đến M2.
