@@ -1,0 +1,149 @@
+# Giá trị mặc định chung. Ghi đè theo môi trường bằng values-local.yaml / values-cloud.yaml.
+# Cài sau chart farm-infra, cùng namespace (tên Service hạ tầng: timescaledb, kafka, mosquitto, minio).
+
+image:
+  # Tiền tố registry, ví dụ ghcr.io/<org>. Để trống = image build tại máy (dtf-<service>)
+  registry: ""
+  tag: latest
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# Secret tạo bằng deploy/scripts/create-secrets.sh (POSTGRES_*, MINIO_ROOT_*, TELEGRAM_*, MQTT_*).
+existingSecret: farm-secrets
+
+# Biến môi trường dùng chung cho MỌI service (ConfigMap farm-twin-config).
+# Tốc độ mô phỏng nằm ở đây để simulator, twin và controller luôn khớp nhau.
+config:
+  LOG_LEVEL: info
+  POSTGRES_HOST: timescaledb
+  POSTGRES_PORT: "5432"
+  KAFKA_BROKERS: kafka:9092
+  MQTT_BROKER_URL: mqtt://mosquitto:1883
+  MINIO_ENDPOINT: minio
+  MINIO_PORT: "9000"
+  MINIO_USE_SSL: "false"
+  MINIO_RAW_BUCKET: telemetry-raw
+  SIMULATOR_FARM_ID: farm-01
+  SIMULATOR_TICK_INTERVAL_MS: "5000"
+  SIMULATOR_PHYSICS_MINUTES_PER_TICK: "5"
+  TWIN_URL: http://twin-service:3010
+  ANALYTICS_URL: http://analytics:3012
+  # KHÔNG thêm ANALYTICS_MODEL_FILE rỗng: ghi đè /data/analytics-model.json của image (docs/api.md mục 4)
+
+# Từng service. Khóa của map = tên Deployment/Service, image = <registry>/dtf-<khóa>.
+services:
+  simulator:
+    enabled: true
+    port: 3001
+    # Giữ trạng thái vật lý của nông trại trong bộ nhớ: chỉ 1 replica
+    replicas: 1
+    strategy: Recreate
+    env:
+      SIMULATOR_ZONE_COUNT: "4"
+      SIMULATOR_VIRTUAL_SENSORS_PER_ZONE: "0"
+      SIMULATOR_DROUGHT_MODE: "false"
+      SIMULATOR_WEATHER_ENABLED: "true"
+    resources:
+      requests: { cpu: 50m, memory: 96Mi }
+      limits: { memory: 256Mi }
+
+  processor:
+    enabled: true
+    port: 3002
+    replicas: 1
+    env:
+      PROCESSOR_CONSUMER_GROUP: processor-telemetry-group
+      PROCESSOR_BATCH_SIZE: "50"
+      PROCESSOR_MINIO_ENABLED: "true"
+      # Số partition = trần số replica có ích (xem docs/role-a-handover-and-contracts.md)
+      PROCESSOR_KAFKA_PARTITIONS: "4"
+    hpa:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 70
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { memory: 384Mi }
+
+  twin-service:
+    enabled: true
+    port: 3010
+    replicas: 1
+    env:
+      TWIN_STORE: pg
+      TWIN_INGEST: kafka
+    # Cẩn thận: các replica chia partition trong cùng Kafka group `twin-service`, và SSE /stream
+    # chỉ đẩy cập nhật mà chính pod đó nhận. Nhiều replica => mỗi client SSE chỉ thấy một phần zone.
+    hpa:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 3
+      targetCPUUtilizationPercentage: 70
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { memory: 384Mi }
+
+  controller:
+    enabled: true
+    port: 3011
+    # ĐÚNG 1 replica, Recreate: hai controller chạy cùng lúc sẽ gửi lệnh van trùng nhau
+    replicas: 1
+    strategy: Recreate
+    env:
+      CONTROLLER_STORE: pg
+      AUTO_IRRIGATION: "1"
+      CTRL_PREDICT: "1"
+      CTRL_PREDICT_HOURS: "1"
+    resources:
+      requests: { cpu: 50m, memory: 96Mi }
+      limits: { memory: 256Mi }
+
+  analytics:
+    enabled: true
+    port: 3012
+    replicas: 1
+    strategy: Recreate
+    env: {}
+    # Hệ số đã calibrate lưu ở /data/analytics-model.json
+    persistence:
+      enabled: true
+      mountPath: /data
+      size: 256Mi
+      storageClass: ""
+    resources:
+      requests: { cpu: 50m, memory: 96Mi }
+      limits: { memory: 256Mi }
+
+# Job chạy db/migrate.ts setup (migration + seed, idempotent) trước mỗi lần install/upgrade.
+migrate:
+  enabled: true
+  image: db-migrate          # => <registry>/dtf-db-migrate
+  mode: setup                # up | seed | setup
+  backoffLimit: 6
+  waitForDbSeconds: 300
+
+ingress:
+  enabled: false
+  className: traefik
+  annotations: {}
+  # Mỗi phần tử: host + service (khóa trong `services`) + path
+  hosts: []
+  #  - host: twin.example.com
+  #    service: twin-service
+  #    path: /
+  tls: []
+  #  - secretName: farm-tls
+  #    hosts: [twin.example.com]
+
+# Cần CRD của kube-prometheus-stack (deploy/monitoring). Tắt nếu chưa cài.
+serviceMonitor:
+  enabled: false
+  interval: 15s
+  labels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000

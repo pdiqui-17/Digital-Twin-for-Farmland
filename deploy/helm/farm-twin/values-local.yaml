@@ -1,0 +1,29 @@
+# Máy cá nhân: k3d (deploy/scripts/k3d-up.sh). Image build tại máy rồi import vào cluster
+# (deploy/scripts/build-images.sh --k3d farm), không cần registry.
+#   helm upgrade --install farm-twin deploy/helm/farm-twin -n farm \
+#     -f deploy/helm/farm-twin/values.yaml -f deploy/helm/farm-twin/values-local.yaml
+
+image:
+  registry: ""
+  tag: latest
+  # Bắt buộc với image import: Always sẽ cố pull từ Docker Hub và lỗi
+  pullPolicy: IfNotPresent
+
+config:
+  # Nhanh 300 lần để thấy vòng tưới trong vài phút (docs/api.md mục 5)
+  SIMULATOR_TICK_INTERVAL_MS: "1000"
+
+ingress:
+  enabled: true
+  className: traefik
+  # k3d-up.sh map cổng 8080 của máy vào Traefik; *.localhost tự trỏ về 127.0.0.1
+  hosts:
+    - host: twin.localhost
+      service: twin-service
+    - host: sim.localhost
+      service: simulator
+    - host: analytics.localhost
+      service: analytics
+
+serviceMonitor:
+  enabled: false

@@ -1,0 +1,40 @@
+# VM cloud chạy k3s. Image lấy từ registry (GHCR); CI ghi đè image.tag bằng SHA của commit:
+#   helm upgrade --install farm-twin deploy/helm/farm-twin -n farm \
+#     -f deploy/helm/farm-twin/values.yaml -f deploy/helm/farm-twin/values-cloud.yaml \
+#     --set image.tag=<sha>
+#
+# TODO trước lần deploy đầu: thay <org> và <domain>.
+# Chưa có tên miền thì dùng <ip-public>.sslip.io (vd. twin.203.0.113.10.sslip.io).
+
+image:
+  registry: ghcr.io/<org>
+  tag: latest
+  pullPolicy: IfNotPresent
+  # Package GHCR để private thì tạo secret: kubectl -n farm create secret docker-registry ghcr ...
+  pullSecrets: []
+  # - name: ghcr
+
+services:
+  processor:
+    hpa:
+      enabled: true
+  # twin-service.hpa để tắt: xem ghi chú về SSE trong values.yaml trước khi bật
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  # Không mở simulator/controller ra Internet (API không có xác thực); dùng kubectl port-forward khi demo
+  hosts:
+    - host: twin.<domain>
+      service: twin-service
+  tls:
+    - secretName: farm-twin-tls
+      hosts:
+        - twin.<domain>
+
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

@@ -1,0 +1,61 @@
+{{- if .Values.migrate.enabled }}
+# Chạy trước khi tạo/cập nhật các Deployment (Helm hook). Hook chạy TRƯỚC ConfigMap của release,
+# nên biến kết nối được ghi thẳng ở đây thay vì envFrom ConfigMap.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-db-migrate
+  labels:
+    {{- include "farm-twin.labels" . | nindent 4 }}
+    app.kubernetes.io/name: db-migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "farm-twin.labels" . | nindent 8 }}
+        app.kubernetes.io/name: db-migrate
+    spec:
+      # Tắt biến <SERVICE>_PORT=tcp://... tự sinh: trùng tên ANALYTICS_PORT, CONTROLLER_PORT, KAFKA_*...
+      enableServiceLinks: false
+      restartPolicy: OnFailure
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        # Đợi TimescaleDB (chart farm-infra) nhận kết nối
+        - name: wait-for-db
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              i=0
+              until nc -z -w 2 {{ .Values.config.POSTGRES_HOST }} {{ .Values.config.POSTGRES_PORT }}; do
+                i=$((i+2)); [ "$i" -ge {{ .Values.migrate.waitForDbSeconds }} ] && echo "DB not reachable" && exit 1
+                echo "waiting for {{ .Values.config.POSTGRES_HOST }}..."; sleep 2
+              done
+      containers:
+        - name: migrate
+          image: {{ include "farm-twin.image" (dict "root" . "name" .Values.migrate.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [{{ .Values.migrate.mode | quote }}]
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+          env:
+            - name: POSTGRES_HOST
+              value: {{ .Values.config.POSTGRES_HOST | quote }}
+            - name: POSTGRES_PORT
+              value: {{ .Values.config.POSTGRES_PORT | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+{{- end }}

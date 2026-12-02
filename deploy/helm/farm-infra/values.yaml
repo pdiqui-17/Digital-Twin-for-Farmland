@@ -1,0 +1,47 @@
+# Hạ tầng cho Digital Twin Farmland. Image giống deploy/docker-compose.dev.yml.
+#
+# Mật khẩu KHÔNG nằm ở đây: mọi thành phần đọc Secret `existingSecret`
+# (tạo bằng deploy/scripts/create-secrets.sh từ file .env). Secret cần các key:
+#   POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, MINIO_ROOT_USER, MINIO_ROOT_PASSWORD
+existingSecret: farm-secrets
+
+# Để trống = StorageClass mặc định của cluster (k3s/k3d: local-path)
+storageClass: ""
+
+timescaledb:
+  enabled: true
+  image: timescale/timescaledb:2.17.2-pg16
+  storage: 5Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+kafka:
+  enabled: true
+  image: apache/kafka:3.8.1
+  # Phải là chuỗi base64 16 byte cố định; đổi giá trị này trên dữ liệu cũ thì broker không khởi động được
+  clusterId: MkU3OEVBNTcwNTJENDM2Qk
+  heapOpts: "-Xms384m -Xmx384m"
+  storage: 5Gi
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1Gi }
+
+mosquitto:
+  enabled: true
+  image: eclipse-mosquitto:2.0.20
+  storage: 256Mi
+  # ClusterIP: chỉ trong cluster. LoadBalancer/NodePort: cho thiết bị ngoài cluster kết nối
+  serviceType: ClusterIP
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+minio:
+  enabled: true
+  # MinIO gốc đã khóa pull public; dùng bản tương thích (xem ghi chú trong docker-compose.dev.yml)
+  image: pgsty/silo:latest
+  storage: 5Gi
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }

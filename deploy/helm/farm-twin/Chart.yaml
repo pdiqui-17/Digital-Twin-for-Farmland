@@ -1,0 +1,6 @@
+apiVersion: v2
+name: farm-twin
+description: Các service ứng dụng của Digital Twin Farmland (simulator, processor, twin-service, controller, analytics) và Job migration
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

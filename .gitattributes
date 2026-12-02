@@ -1,0 +1,2 @@
+# Script shell phải giữ LF kể cả khi checkout trên Windows (core.autocrlf=true), nếu không bash lỗi $''
+*.sh text eol=lf

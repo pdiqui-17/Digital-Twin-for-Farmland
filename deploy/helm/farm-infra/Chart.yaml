@@ -1,0 +1,6 @@
+apiVersion: v2
+name: farm-infra
+description: Hạ tầng có trạng thái cho Digital Twin Farmland (TimescaleDB, Kafka KRaft, Mosquitto, MinIO)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
