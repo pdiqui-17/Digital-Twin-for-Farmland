@@ -25,5 +25,6 @@ ingress:
     - host: analytics.localhost
       service: analytics
 
+# Cần monitoring đã cài (deploy.sh tự tắt khi SKIP_MONITORING=1)
 serviceMonitor:
-  enabled: false
+  enabled: true
