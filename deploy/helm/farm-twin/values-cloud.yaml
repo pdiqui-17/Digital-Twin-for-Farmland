@@ -3,7 +3,7 @@
 #     -f deploy/helm/farm-twin/values.yaml -f deploy/helm/farm-twin/values-cloud.yaml \
 #     --set image.tag=<sha>
 #
-# TODO trước lần deploy đầu: thay 20.194.24.143.sslip.io bằng tên miền của VM.
+# Tên miền của VM: đổi host bên dưới nếu VM đổi IP hoặc dùng DNS label của Azure.
 #   Azure: DNS label của Public IP, vd. farm-twin-abc.southeastasia.cloudapp.azure.com
 #   Hoặc:  twin.<ip-public>.sslip.io (vd. twin.203.0.113.10.sslip.io)
 
