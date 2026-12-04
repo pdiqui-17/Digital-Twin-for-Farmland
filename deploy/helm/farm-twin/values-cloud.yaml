@@ -3,11 +3,12 @@
 #     -f deploy/helm/farm-twin/values.yaml -f deploy/helm/farm-twin/values-cloud.yaml \
 #     --set image.tag=<sha>
 #
-# TODO trước lần deploy đầu: thay <org> và <domain>.
-# Chưa có tên miền thì dùng <ip-public>.sslip.io (vd. twin.203.0.113.10.sslip.io).
+# TODO trước lần deploy đầu: thay 20.194.24.143.sslip.io bằng tên miền của VM.
+#   Azure: DNS label của Public IP, vd. farm-twin-abc.southeastasia.cloudapp.azure.com
+#   Hoặc:  twin.<ip-public>.sslip.io (vd. twin.203.0.113.10.sslip.io)
 
 image:
-  registry: ghcr.io/<org>
+  registry: ghcr.io/pdiqui-17
   tag: latest
   pullPolicy: IfNotPresent
   # Package GHCR để private thì tạo secret: kubectl -n farm create secret docker-registry ghcr ...
@@ -27,12 +28,12 @@ ingress:
     cert-manager.io/cluster-issuer: letsencrypt-prod
   # Không mở simulator/controller ra Internet (API không có xác thực); dùng kubectl port-forward khi demo
   hosts:
-    - host: twin.<domain>
+    - host: 20.194.24.143.sslip.io
       service: twin-service
   tls:
     - secretName: farm-twin-tls
       hosts:
-        - twin.<domain>
+        - 20.194.24.143.sslip.io
 
 serviceMonitor:
   enabled: true

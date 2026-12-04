@@ -2,9 +2,12 @@
 # Dựng toàn bộ hệ thống bằng 1 lệnh (idempotent, chạy lại để cập nhật).
 #   deploy/scripts/deploy.sh local            # k3d trên máy, image đã import (build-images.sh --k3d farm)
 #   deploy/scripts/deploy.sh cloud [tag]      # k3s trên VM, image từ registry trong values-cloud.yaml
-# Biến: SKIP_MONITORING=1 để bỏ Prometheus/Grafana (tiết kiệm ~1 GB RAM).
+# Biến:
+#   SKIP_MONITORING=1      bỏ Prometheus/Grafana (tiết kiệm ~1 GB RAM)
+#   ENV_FILE=.env.cloud    file chứa mật khẩu (mặc định .env ở gốc repo)
+#   FORCE_CONTEXT=1        bỏ qua kiểm tra context (local phải là k3d-*, cloud thì không được là k3d-*)
 #
-# Thứ tự: Secret -> farm-infra (đợi Ready) -> farm-twin (Job migrate chạy trước) -> monitoring.
+# Thứ tự: Secret -> monitoring -> farm-infra (đợi Ready) -> farm-twin (Job migrate chạy trước).
 set -euo pipefail
 
 ENVIRONMENT="${1:-local}"
@@ -13,14 +16,26 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HELM_DIR="$ROOT/deploy/helm"
 NS="${FARM_NAMESPACE:-farm}"
 MON_NS="${MONITORING_NAMESPACE:-monitoring}"
+ENV_FILE="${ENV_FILE:-$ROOT/.env}"
 
 case "$ENVIRONMENT" in local|cloud) ;; *) echo "Dùng: deploy.sh local|cloud [tag]" >&2; exit 1 ;; esac
 
 command -v helm >/dev/null || { echo "Thiếu helm (https://helm.sh/docs/intro/install/)" >&2; exit 1; }
-echo ">> kubectl context: $(kubectl config current-context)"
+CONTEXT="$(kubectl config current-context)"
+echo ">> kubectl context: $CONTEXT, env file: $ENV_FILE"
+
+# Chặn deploy nhầm cluster (vd. values cloud lên k3d, hoặc values local lên VM)
+if [ "${FORCE_CONTEXT:-0}" != 1 ]; then
+  if [ "$ENVIRONMENT" = local ] && [[ "$CONTEXT" != k3d-* ]]; then
+    echo "deploy.sh local nhưng context là $CONTEXT (không phải k3d-*). Chọn đúng: kubectl config use-context k3d-farm" >&2; exit 1
+  fi
+  if [ "$ENVIRONMENT" = cloud ] && [[ "$CONTEXT" == k3d-* ]]; then
+    echo "deploy.sh cloud nhưng context là $CONTEXT (cluster local). Chọn đúng: kubectl config use-context farm-cloud" >&2; exit 1
+  fi
+fi
 
 echo ">> 1/4 Secret"
-"$ROOT/deploy/scripts/create-secrets.sh"
+"$ROOT/deploy/scripts/create-secrets.sh" "$ENV_FILE"
 
 MONITORING=1
 [ "${SKIP_MONITORING:-0}" = 1 ] && MONITORING=0
