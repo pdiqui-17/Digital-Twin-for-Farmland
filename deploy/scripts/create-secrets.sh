@@ -21,8 +21,11 @@ POSTGRES_USER="$(get POSTGRES_USER)";         POSTGRES_USER="${POSTGRES_USER:-tw
 POSTGRES_PASSWORD="$(get POSTGRES_PASSWORD)"
 MINIO_ROOT_USER="$(get MINIO_ROOT_USER)";     MINIO_ROOT_USER="${MINIO_ROOT_USER:-minio_admin}"
 MINIO_ROOT_PASSWORD="$(get MINIO_ROOT_PASSWORD)"
+# Mật khẩu MQTT theo vai trò (tên tài khoản cố định trong values: farm-device, farm-service)
+MQTT_DEVICE_PASSWORD="$(get MQTT_DEVICE_PASSWORD)"
+MQTT_SERVICE_PASSWORD="$(get MQTT_SERVICE_PASSWORD)"
 
-for v in POSTGRES_PASSWORD MINIO_ROOT_PASSWORD; do
+for v in POSTGRES_PASSWORD MINIO_ROOT_PASSWORD MQTT_DEVICE_PASSWORD MQTT_SERVICE_PASSWORD; do
   val="${!v}"
   if [ -z "$val" ] || [[ "$val" == CHANGE_ME* ]]; then
     echo "Hãy đặt $v trong $ENV_FILE" >&2; exit 1
@@ -37,9 +40,12 @@ args=(
   --from-literal=POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
   --from-literal=MINIO_ROOT_USER="$MINIO_ROOT_USER"
   --from-literal=MINIO_ROOT_PASSWORD="$MINIO_ROOT_PASSWORD"
+  --from-literal=MQTT_DEVICE_PASSWORD="$MQTT_DEVICE_PASSWORD"
+  --from-literal=MQTT_SERVICE_PASSWORD="$MQTT_SERVICE_PASSWORD"
 )
 # Chỉ thêm biến tùy chọn khi có giá trị: biến rỗng có thể bị service hiểu là "đã cấu hình"
-for v in MQTT_USERNAME MQTT_PASSWORD TELEGRAM_TOKEN TELEGRAM_CHAT_ID; do
+# (MQTT_USERNAME/MQTT_PASSWORD chung không dùng trên K8s: mỗi service nhận tài khoản theo vai trò)
+for v in TELEGRAM_TOKEN TELEGRAM_CHAT_ID; do
   val="$(get "$v")"
   [ -n "$val" ] && args+=(--from-literal="$v=$val")
 done
