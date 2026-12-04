@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Tạo/cập nhật Secret từ file .env (không bao giờ commit mật khẩu vào Git).
+#   deploy/scripts/create-secrets.sh [đường-dẫn-.env]   (mặc định: .env ở gốc repo)
+# Tạo:
+#   farm/farm-secrets            : dùng chung cho farm-infra, farm-twin và Job migrate
+#   monitoring/grafana-farm-pg   : để Grafana đọc TimescaleDB
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ENV_FILE="${1:-$ROOT/.env}"
+NS="${FARM_NAMESPACE:-farm}"
+MON_NS="${MONITORING_NAMESPACE:-monitoring}"
+
+[ -f "$ENV_FILE" ] || { echo "Không thấy $ENV_FILE. Chép .env.example thành .env và đặt mật khẩu." >&2; exit 1; }
+
+# Đọc .env mà không chạy nó như script
+get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" | tr -d '\r'; }
+
+POSTGRES_DB="$(get POSTGRES_DB)";             POSTGRES_DB="${POSTGRES_DB:-digital_twin_farm}"
+POSTGRES_USER="$(get POSTGRES_USER)";         POSTGRES_USER="${POSTGRES_USER:-twin_user}"
+POSTGRES_PASSWORD="$(get POSTGRES_PASSWORD)"
+MINIO_ROOT_USER="$(get MINIO_ROOT_USER)";     MINIO_ROOT_USER="${MINIO_ROOT_USER:-minio_admin}"
+MINIO_ROOT_PASSWORD="$(get MINIO_ROOT_PASSWORD)"
+
+for v in POSTGRES_PASSWORD MINIO_ROOT_PASSWORD; do
+  val="${!v}"
+  if [ -z "$val" ] || [[ "$val" == CHANGE_ME* ]]; then
+    echo "Hãy đặt $v trong $ENV_FILE" >&2; exit 1
+  fi
+done
+# MinIO yêu cầu mật khẩu >= 8 ký tự
+[ "${#MINIO_ROOT_PASSWORD}" -ge 8 ] || { echo "MINIO_ROOT_PASSWORD phải >= 8 ký tự" >&2; exit 1; }
+
+args=(
+  --from-literal=POSTGRES_DB="$POSTGRES_DB"
+  --from-literal=POSTGRES_USER="$POSTGRES_USER"
+  --from-literal=POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
+  --from-literal=MINIO_ROOT_USER="$MINIO_ROOT_USER"
+  --from-literal=MINIO_ROOT_PASSWORD="$MINIO_ROOT_PASSWORD"
+)
+# Chỉ thêm biến tùy chọn khi có giá trị: biến rỗng có thể bị service hiểu là "đã cấu hình"
+for v in MQTT_USERNAME MQTT_PASSWORD TELEGRAM_TOKEN TELEGRAM_CHAT_ID; do
+  val="$(get "$v")"
+  [ -n "$val" ] && args+=(--from-literal="$v=$val")
+done
+
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
+kubectl create namespace "$MON_NS" --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl -n "$NS" create secret generic farm-secrets "${args[@]}" --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl -n "$MON_NS" create secret generic grafana-farm-pg \
+  --from-literal=FARM_PG_DB="$POSTGRES_DB" \
+  --from-literal=FARM_PG_USER="$POSTGRES_USER" \
+  --from-literal=FARM_PG_PASSWORD="$POSTGRES_PASSWORD" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+echo "Đã tạo/cập nhật Secret $NS/farm-secrets và $MON_NS/grafana-farm-pg"

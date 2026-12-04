@@ -1,0 +1,50 @@
+# Values cho chart prometheus-community/kube-prometheus-stack (namespace monitoring).
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+#     -n monitoring -f deploy/monitoring/kube-prometheus-stack-values.yaml
+# deploy/scripts/deploy.sh đã làm việc này, kèm Secret grafana-farm-pg và dashboard farm-twin.
+
+# Tiết kiệm RAM cho cluster 1 VM; bật lại khi cần định tuyến cảnh báo
+alertmanager:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    # Nhận mọi ServiceMonitor/PodMonitor, không chỉ cái có label release của chart này
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 7d
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+
+grafana:
+  # Mật khẩu admin: lấy bằng
+  #   kubectl -n monitoring get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d
+  # Secret do create-secrets.sh tạo, cung cấp FARM_PG_USER / FARM_PG_PASSWORD / FARM_PG_DB
+  envFromSecret: grafana-farm-pg
+  additionalDataSources:
+    # uid cố định: dashboard monitoring/grafana/farm-twin.json được thay ${DS_POSTGRES} bằng uid này khi nạp
+    - name: Farm TimescaleDB
+      uid: farm-timescaledb
+      type: postgres
+      url: timescaledb.farm.svc.cluster.local:5432
+      user: $FARM_PG_USER
+      database: $FARM_PG_DB
+      secureJsonData:
+        password: $FARM_PG_PASSWORD
+      jsonData:
+        database: $FARM_PG_DB
+        sslmode: disable
+        timescaledb: true
+        postgresVersion: 1600
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+  # Bật ở cloud qua --set hoặc file riêng:
+  # ingress:
+  #   enabled: true
+  #   ingressClassName: traefik
+  #   hosts: [grafana.<domain>]

@@ -1,0 +1,77 @@
+{{- if .Values.timescaledb.enabled }}
+{{- $v := .Values.timescaledb }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: timescaledb
+  labels:
+    {{- include "farm-infra.labels" . | nindent 4 }}
+    app.kubernetes.io/name: timescaledb
+spec:
+  selector:
+    app.kubernetes.io/name: timescaledb
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: timescaledb
+  labels:
+    {{- include "farm-infra.labels" . | nindent 4 }}
+    app.kubernetes.io/name: timescaledb
+spec:
+  serviceName: timescaledb
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: timescaledb
+  template:
+    metadata:
+      labels:
+        {{- include "farm-infra.labels" . | nindent 8 }}
+        app.kubernetes.io/name: timescaledb
+    spec:
+      # Tắt biến <SERVICE>_PORT=tcp://... tự sinh: trùng tên ANALYTICS_PORT, CONTROLLER_PORT, KAFKA_*...
+      enableServiceLinks: false
+      containers:
+        - name: timescaledb
+          image: {{ $v.image }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            # Thư mục con: tránh lỗi "directory not empty" khi PV có sẵn lost+found
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 6
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- include "farm-infra.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ $v.storage }}
+{{- end }}

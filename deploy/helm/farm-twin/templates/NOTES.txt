@@ -1,0 +1,17 @@
+Digital Twin Farmland đã được cài vào namespace {{ .Release.Namespace }}.
+
+Kiểm tra:
+  kubectl -n {{ .Release.Namespace }} get pods
+  kubectl -n {{ .Release.Namespace }} logs job/{{ .Release.Name }}-db-migrate   # nếu migration lỗi
+
+Truy cập nhanh không cần Ingress:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/twin-service 3010:3010
+  kubectl -n {{ .Release.Namespace }} port-forward svc/simulator 3001:3001
+  curl -X POST localhost:3001/simulation/scenario -H 'Content-Type: application/json' -d '{"droughtMode":true}'
+{{- if .Values.ingress.enabled }}
+
+Ingress:
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}{{ .path | default "/" }}  ->  {{ .service }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,24 @@
+{{- $root := . }}
+{{- range $name, $svc := .Values.services }}
+{{- if and $svc.enabled $svc.persistence $svc.persistence.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-data
+  labels:
+    {{- include "farm-twin.labels" $root | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+  annotations:
+    # Giữ dữ liệu (hệ số calibrate) kể cả khi helm uninstall
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if $svc.persistence.storageClass }}
+  storageClassName: {{ $svc.persistence.storageClass }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $svc.persistence.size }}
+{{- end }}
+{{- end }}

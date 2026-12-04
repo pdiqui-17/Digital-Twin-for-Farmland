@@ -1,0 +1,42 @@
+# Deploy lên cluster cloud. Chạy tay (Actions > Deploy > Run workflow) để không tự động ghi đè lúc demo.
+# Cần GitHub Secrets:
+#   KUBECONFIG_B64 : base64 của kubeconfig k3s (server: trỏ về IP public của VM, cổng 6443 mở cho GitHub)
+#   DOTENV         : nội dung file .env dùng cho cloud (mật khẩu Postgres/MinIO, Telegram...)
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag (SHA commit đã build trong CI). Để trống = SHA hiện tại"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloud
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: cloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - uses: azure/setup-kubectl@v4
+      - name: Kubeconfig và .env
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+          DOTENV: ${{ secrets.DOTENV }}
+        run: |
+          mkdir -p ~/.kube
+          printf '%s' "$KUBECONFIG_B64" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+          printf '%s\n' "$DOTENV" > .env
+      - name: Deploy
+        run: deploy/scripts/deploy.sh cloud "${{ inputs.tag || github.sha }}"
+      - name: Xóa file nhạy cảm
+        if: always()
+        run: rm -f .env ~/.kube/config
