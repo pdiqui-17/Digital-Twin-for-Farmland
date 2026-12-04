@@ -1,0 +1,23 @@
+# Bổ sung cho cloud (deploy.sh cloud tự thêm file này sau kube-prometheus-stack-values.yaml).
+# Mở Grafana qua HTTPS; Grafana có đăng nhập (user admin, mật khẩu trong Secret kube-prometheus-stack-grafana).
+# Đổi host nếu VM đổi IP hoặc dùng DNS label của Azure.
+grafana:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+    hosts:
+      - grafana.20.194.24.143.sslip.io
+    tls:
+      - secretName: grafana-tls
+        hosts:
+          - grafana.20.194.24.143.sslip.io
+  grafana.ini:
+    server:
+      root_url: https://grafana.20.194.24.143.sslip.io
+    # Không cho xem ẩn danh, không cho tự đăng ký
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
