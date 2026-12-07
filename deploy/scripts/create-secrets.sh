@@ -15,7 +15,8 @@ MON_NS="${MONITORING_NAMESPACE:-monitoring}"
 [ -f "$ENV_FILE" ] || { echo "Không thấy $ENV_FILE. Chép .env.example thành .env và đặt mật khẩu." >&2; exit 1; }
 
 # Đọc .env mà không chạy nó như script
-get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" | tr -d '\r'; }
+# Thiếu khóa thì trả chuỗi rỗng (grep trả 1 sẽ làm set -e/pipefail dừng script, mặc định ${X:-...} không bao giờ được dùng)
+get() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" | tr -d '\r'; }
 
 POSTGRES_DB="$(get POSTGRES_DB)";             POSTGRES_DB="${POSTGRES_DB:-digital_twin_farm}"
 POSTGRES_USER="$(get POSTGRES_USER)";         POSTGRES_USER="${POSTGRES_USER:-twin_user}"
