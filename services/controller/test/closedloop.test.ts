@@ -133,3 +133,24 @@ describe("closed loop: hạn hán -> cảnh báo -> tự tưới -> phục hồi
     expect(alerts.history.some((e) => e.rule === "valve_ack_timeout" && e.state === "open")).toBe(true);
   });
 });
+
+describe("lúc xác nhận lệnh mở", () => {
+  it("ghi theo thời điểm van báo (valve.ts), không theo lúc tick nhìn thấy", async () => {
+    const { Controller } = await import("../src/controller");
+    const { MemoryAlertStore, MemoryCommandStore } = await import("../src/adapters/memory");
+    const { zone, at } = await import("./helpers");
+    const store = new MemoryCommandStore(), alerts = new MemoryAlertStore();
+    let z = zone({ moisture: 40 });
+    const ctl = new Controller({
+      twin: { zones: async () => [z] }, commandPublisher: store, commandStore: store,
+      alertStore: alerts, alertPublisher: alerts, notifier: alerts,
+    });
+    await ctl.tick(at(0));
+    const id = store.published[0].commandId;
+    // van báo mở ở phút 0.25 (15 s sau lệnh), controller chỉ thấy ở tick phút 1
+    z = zone({ moisture: 40, valve: "open", valveTs: new Date(at(0).getTime() + 15_000), lastCommandId: id });
+    await ctl.tick(at(1));
+    expect(store.status.get(id)).toBe("acknowledged");
+    expect(store.ackAt.get(id)).toBe(new Date(at(0).getTime() + 15_000).toISOString());
+  });
+});

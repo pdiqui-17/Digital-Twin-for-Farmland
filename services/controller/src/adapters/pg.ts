@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import type { TwinAlertEvent, ValveCommandMessage } from "@digital-twin/shared";
 import type { OpenAlertRow } from "../domain/alerts";
 import type { CommandRecord, CommandStatus } from "../domain/valve";
-import type { AlertStore, CommandStore } from "./ports";
+import type { AlertRow, AlertStore, CommandRow, CommandStore, ListQuery, ReportStore } from "./ports";
 
 /** Bảng commands (db/migrations/003). */
 export class PgCommandStore implements CommandStore {
@@ -65,5 +65,44 @@ export class PgAlertStore implements AlertStore {
   async loadOpen(): Promise<OpenAlertRow[]> {
     const r = await this.pool.query(`SELECT alert_id, zone_id, rule, ts FROM alerts WHERE closed_at IS NULL AND rule IS NOT NULL`);
     return r.rows.map((x) => ({ alertId: x.alert_id, zoneId: x.zone_id, rule: x.rule, ts: new Date(x.ts).toISOString() }));
+  }
+}
+
+const iso = (v: unknown) => (v == null ? null : new Date(v as string).toISOString());
+
+/** Đọc commands/alerts cho console (GET /commands, GET /alerts). */
+export class PgReportStore implements ReportStore {
+  constructor(private pool: Pool) {}
+
+  async listCommands(q: ListQuery): Promise<CommandRow[]> {
+    const r = await this.pool.query(
+      `SELECT command_id, zone_id, action, duration_sec, reason, status, ts, acknowledged_at FROM commands
+       WHERE ts >= COALESCE($1::timestamptz, '-infinity') AND ($2::text IS NULL OR zone_id = $2)
+       ORDER BY ts DESC LIMIT $3`,
+      [q.since ?? null, q.zoneId ?? null, q.limit],
+    );
+    return r.rows.map((x) => ({
+      commandId: x.command_id, zoneId: x.zone_id, action: x.action, durationSec: x.duration_sec ?? null,
+      reason: x.reason ?? null, status: x.status, ts: iso(x.ts)!, acknowledgedAt: iso(x.acknowledged_at),
+    }));
+  }
+
+  async listAlerts(q: ListQuery): Promise<AlertRow[]> {
+    // Cảnh báo có hoạt động trong khoảng: mở từ `since`, còn mở, hoặc đóng từ `since` (dù mở trước đó).
+    const r = await this.pool.query(
+      `SELECT alert_id, zone_id, severity, category, rule, message, metadata, ts, closed_at FROM alerts
+       WHERE (ts >= COALESCE($1::timestamptz, '-infinity') OR closed_at IS NULL OR closed_at >= $1::timestamptz)
+         AND ($2::text IS NULL OR zone_id = $2)
+         AND ($4::text IS NULL OR ($4 = 'open') = (closed_at IS NULL))
+       ORDER BY ts DESC LIMIT $3`,
+      [q.since ?? null, q.zoneId ?? null, q.limit, q.status ?? null],
+    );
+    return r.rows.map((x) => {
+      const v = x.metadata?.value;
+      return {
+        alertId: x.alert_id, zoneId: x.zone_id, severity: x.severity, category: x.category, rule: x.rule ?? null,
+        message: x.message, value: typeof v === "number" ? v : null, ts: iso(x.ts)!, closedAt: iso(x.closed_at),
+      };
+    });
   }
 }

@@ -22,3 +22,19 @@ export interface AlertStore {
 }
 export interface AlertPublisher { publish(e: TwinAlertEvent): Promise<void>; }
 export interface Notifier { notify(e: TwinAlertEvent): Promise<void>; }
+
+/** Truy vấn danh sách cho console: mới nhất trước. */
+export interface ListQuery { since?: string; zoneId?: string; limit: number; /** Chỉ cho alerts. */ status?: "open" | "closed"; }
+export interface CommandRow {
+  commandId: string; zoneId: string; action: "open" | "close"; durationSec: number | null; reason: string | null;
+  status: CommandStatus; ts: string; acknowledgedAt: string | null;
+}
+export interface AlertRow {
+  alertId: string; zoneId: string; severity: string; category: string; rule: string | null; message: string;
+  value: number | null; ts: string; closedAt: string | null;
+}
+/** Chỉ đọc bảng commands/alerts cho trang console. */
+export interface ReportStore {
+  listCommands(q: ListQuery): Promise<CommandRow[]>;
+  listAlerts(q: ListQuery): Promise<AlertRow[]>;
+}
