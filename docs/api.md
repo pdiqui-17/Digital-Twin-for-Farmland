@@ -13,6 +13,7 @@ simulator --MQTT--> processor --Kafka telemetry.clean--> twin-service --HTTP/SSE
 | twin-service | 3010 | `twin_state` |
 | controller | 3011 | `commands`, `alerts` (writer duy nhất của `alerts`) |
 | analytics | 3012 | (không) |
+| console (trang web) | 5173 khi dev | (không; chỉ gọi API qua `/api/<service>/...`) |
 
 Role A dùng 3001 (simulator) và 3002 (processor). Mọi service đọc chung file `.env` ở gốc repo (xem `.env.example`).
 Kết nối DB: dùng `DATABASE_URL` nếu đặt, nếu không thì ghép từ `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` (cùng quy ước với `db/migrate.ts`).
@@ -29,6 +30,7 @@ Hợp đồng dữ liệu của Role B nằm ở `packages/shared/src/twin.ts` (
 | GET | `/zones/:id` | Một `ZoneState`; 404 `{"error":"zone_not_found"}` nếu chưa có |
 | GET | `/zones/:id/history?metric=soil_moisture&from=ISO&to=ISO&limit=500` | Lịch sử từ `sensor_readings`. `metric` là một `SensorType`; `limit` 1-5000. Trả `{zoneId, metric, points}`. 400 `invalid_metric` / `invalid_time` |
 | GET | `/stream?zone=zone-A` | SSE, event `zone` (data là `ZoneState`) mỗi khi trạng thái đổi; heartbeat 15 s. Bỏ `zone` để nhận tất cả |
+| GET | `/stats/data?minutes=60` | Chất lượng và độ trễ dữ liệu trong `minutes` phút gần nhất (1-1440): `{since, counts: [{zoneId, sensorType, quality, count}], latency: {p50, p95, max, n} \| null}`. `latency` là `ingested_at − ts` (giây), `null` khi store là memory. Console dùng cho trang "Dữ liệu & hệ thống" |
 | POST | `/ingest` | CHỈ khi `ENABLE_DEV_INGEST=1`: nhận một hoặc mảng bản tin cảm biến (dùng cho `npm run fake-feed`) |
 | GET | `/healthz` `/readyz` `/metrics` | Probe (`/readyz` 503 cho đến khi sẵn sàng) và Prometheus |
 
@@ -78,8 +80,17 @@ Lỗi ghi DB khi xử lý bản tin Kafka được ném ra, không nuốt, để
 
 ## 2. Controller (3011)
 
-Không có API nghiệp vụ. Mỗi `CTRL_TICK_SEC` giây controller đọc `GET {TWIN_URL}/zones`, chạy luật cảnh báo và máy trạng thái van cho từng zone.
-Endpoint: `/healthz`, `/readyz` (503 cho đến khi một tick thành công), `/metrics`.
+Mỗi `CTRL_TICK_SEC` giây controller đọc `GET {TWIN_URL}/zones`, chạy luật cảnh báo và máy trạng thái van cho từng zone.
+API chỉ đọc (cho console; controller vẫn là service duy nhất ghi `commands`, `alerts`):
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/commands?since=ISO&zone=zone-A&limit=200` | Lệnh van mới nhất trước: `{commandId, zoneId, action, durationSec, reason, status, ts, acknowledgedAt}`. `acknowledgedAt` là lúc van báo trạng thái mới (lấy `valve.ts` của twin), nên `acknowledgedAt − ts` là trễ xác nhận thật |
+| GET | `/alerts?since=ISO&zone=zone-A&status=open\|closed&limit=200` | Cảnh báo có hoạt động trong khoảng: mở từ `since`, còn mở, hoặc đóng từ `since` |
+| GET | `/status` | `{store, timeScale, tickSec, autoIrrigation, predict, predictHours, lastTickOk, predictions: {ok, none, error}}`; console lấy `timeScale` từ đây để đổi giờ ruộng ra giờ thật |
+| GET | `/healthz` `/readyz` `/metrics` | `/readyz` 503 cho đến khi một tick thành công |
+
+Tham số chung: `zone` (hoặc `zoneId`), `since` (ISO), `limit` 1-1000 (mặc định 200); sai thì 400 `invalid_query`. Controller chưa có Ingress trên k3d: khi dev dùng `kubectl -n farm port-forward deploy/controller 3011:3011`.
 Metrics: `controller_commands_total{action}`, `controller_alerts_total{rule,state}`, `controller_tick_errors_total`.
 
 ### Tưới tự động
@@ -99,7 +110,7 @@ Ví dụ zone-B (tối ưu 55-80%): mở khi < 55%, đóng khi đạt 67,5%.
 Thiếu dữ liệu thì không mở. Van đang mở do nguồn khác thì không can thiệp.
 Pipeline không có số đo mưa nên controller không chặn tưới khi trời mưa (giới hạn đã biết, không nằm trong yêu cầu).
 
-**Dự đoán.** Controller chỉ hỏi `POST {ANALYTICS_URL}/forecast` khi dự đoán có thể đổi quyết định: van đang nghỉ và đóng, zone có dữ liệu, chưa khô và có nhiệt độ. Request gửi `zoneId`, độ ẩm, nhiệt độ hiện tại của twin (`temp`) và ngưỡng của zone, timeout 1 s. Analytics lỗi, chậm hoặc chưa calibrate zone đó thì controller dùng luật theo ngưỡng như cũ; các chốt an toàn (nghỉ, chạy tối đa, không tưới khi `unknown`) không đổi. Metric `controller_predictions_total{result=ok|none|error}`.
+**Dự đoán.** Controller chỉ hỏi `POST {ANALYTICS_URL}/forecast` khi dự đoán có thể đổi quyết định: van đang nghỉ và đóng, zone có dữ liệu, chưa khô và có nhiệt độ. Request gửi `zoneId`, độ ẩm, nhiệt độ, độ ẩm không khí và ánh sáng hiện tại của twin (`temp`, `humidity`, `light`; thiếu số đo thì bỏ trường) và ngưỡng của zone, timeout 1 s. Analytics lỗi, chậm hoặc chưa calibrate zone đó thì controller dùng luật theo ngưỡng như cũ; các chốt an toàn (nghỉ, chạy tối đa, không tưới khi `unknown`) không đổi. Metric `controller_predictions_total{result=ok|none|error}`.
 
 Lệnh gửi lên MQTT `farm/{farmId}/zone/{zoneId}/actuator/valve/cmd` (payload `ValveCommandMessage`, `actuatorId = valve-<zoneId>`) và ghi bảng `commands`. Cột `status`:
 
@@ -160,10 +171,10 @@ Khởi động lại: controller nạp từ DB các cảnh báo đang mở và l
 
 | Method | Path | Body | Mô tả |
 |---|---|---|---|
-| POST | `/forecast` | `{moisture, horizonHours?=6 (1-48), irrigation?: [{startHour,durationHours}], zoneId?, temp?, optimalMin?, optimalMax?, lat?, lon?}` | `{calibrated, points}`: quỹ đạo độ ẩm theo giờ ruộng. `zoneId`: dùng hệ số của zone. `temp`: coi nhiệt độ không đổi, không mưa, không gọi nguồn thời tiết. `calibrated = false`: hệ số mặc định, không nên tin |
-| POST | `/whatif` | `{moisture, horizonHours?=24 (1-72), schedules: [{name, windows}], zoneId?, lat?, lon?}` | So sánh lịch tưới; trả `scenarios[]` và `best` |
-| GET | `/model` | | `{params, fit, zones}`: hệ số chung và hệ số theo zone kèm kết quả fit |
-| POST | `/model/calibrate` | `{zoneId?, samples: [{tsMs, moisture, temp, rain, open}]}` hoặc `{zoneId?, csv}` | Fit lại hệ số từ lịch sử (>= 10 mẫu); có `zoneId` thì chỉ ghi hệ số của zone đó. Lưu vào `ANALYTICS_MODEL_FILE`, khởi động lại vẫn còn. `csv` là đúng nội dung `export-samples` in ra. Mẫu theo **giờ ruộng**, bước 1 giờ; `open` là phần thời gian van mở trong bước (0..1) |
+| POST | `/forecast` | `{moisture, horizonHours?=6 (1-48), irrigation?: [{startHour,durationHours}], zoneId?, weather?, temp?, humidity?, light?, optimalMin?, optimalMax?, lat?, lon?}` | `{calibrated, points}`: quỹ đạo độ ẩm theo giờ ruộng. `zoneId`: dùng hệ số của zone. Thời tiết, theo thứ tự ưu tiên: `weather: [{temp, humidity?, light?, rain?}]` (1–72 phần tử, giờ ruộng thứ h dùng phần tử h, thiếu thì lặp phần tử cuối); `temp` (+ `humidity` 0–100 %, thiếu thì 70; `light` lux 0–200 000, thiếu thì 25 000): coi không đổi, không mưa; không có cả hai thì gọi nguồn thời tiết. Sai -> 400. `calibrated = false`: hệ số mặc định, không nên tin |
+| POST | `/whatif` | `{moisture, horizonHours?=24 (1-72), schedules: [{name, windows}], zoneId?, weather?, temp?, humidity?, light?, optimalMin?, optimalMax?, lat?, lon?}` | So sánh lịch tưới; trả `scenarios[]` và `best`. Thời tiết như `/forecast` (console gửi `weather` lặp lại 24 giờ ruộng vừa qua của khu) |
+| GET | `/model` | | `{params, fit, zones}`: hệ số chung và hệ số theo zone kèm kết quả fit. `params = {evapBase, evapPerC, irrigGain, rainGain, evapPerVpd, evapPerVpdLight}` |
+| POST | `/model/calibrate` | `{zoneId?, samples: [{tsMs, moisture, temp, rain, open, rh?, lux?}]}` hoặc `{zoneId?, csv}` | Fit lại hệ số từ lịch sử (>= 10 mẫu); có `zoneId` thì chỉ ghi hệ số của zone đó. Lưu vào `ANALYTICS_MODEL_FILE`, khởi động lại vẫn còn. `csv` là đúng nội dung `export-samples` in ra. Mẫu theo **giờ ruộng**, bước 1 giờ; `open` là phần thời gian van mở trong bước (0..1) |
 | GET | `/healthz` `/readyz` `/metrics` | | Metric: `analytics_requests_total` |
 
 | Biến môi trường | Mặc định | Ý nghĩa |
@@ -172,6 +183,12 @@ Khởi động lại: controller nạp từ DB các cảnh báo đang mở và l
 | `WEATHER` | (Open-Meteo) | `constant` = không gọi Open-Meteo |
 | `FARM_LAT` `FARM_LON` | 11.9404, 108.4583 | Lâm Đồng |
 | `ANALYTICS_MODEL_FILE` | `.data/analytics-model.json` | file hệ số đã calibrate (`.data/` không commit) |
+
+Mô hình: `Δm/giờ = −(evapBase + evapPerC·T + evapPerVpd·VPD + evapPerVpdLight·VPD·L/10000) + irrigGain·open + rainGain·mưa`, VPD (kPa) tính từ nhiệt độ và độ ẩm không khí (Tetens), L = ánh sáng (lux), mọi hệ số ≥ 0. VPD là phần bay hơi cả ngày lẫn đêm, VPD × L là phần cần nắng (ban đêm = 0), cùng cấu trúc với simulator. Hệ số mới mặc định 0 (mô hình chưa hiệu chỉnh cho kết quả như trước); file mô hình cũ thiếu trường được coi là 0; dữ liệu không có `rh`/`lux` thì hệ số tương ứng báo không xác định. Nguồn Open-Meteo đổi bức xạ sang lux bằng 115 lux/(W/m²), cùng hệ số simulator.
+
+Đánh giá 2026-12-07, hạn hán k3d ×300, 135 giờ ruộng/khu, test 41 giờ, MAE % ở 1/3/6 giờ ruộng (mô hình / giữ nguyên giá trị cuối): A 0.36/0.72/1.03 vs 0.80/1.15/1.39; B 0.65/1.66/2.81 vs 1.61/4.27/7.35; C 0.39/0.83/1.67 vs 0.95/1.54/1.96; D 0.35/0.66/1.12 vs 0.54/0.87/1.43. Mô hình chỉ theo nhiệt độ thua baseline này ở 3–6 giờ.
+
+Giới hạn: hệ số chỉ fit được lúc hạn hán (pipeline không có số đo mưa; simulator tăng bay hơi ×3.2 khi hạn hán), nên lúc thời tiết thường dự đoán khô nhanh hơn thực tế; console ghi chú điều này. Sức chứa ruộng dùng để chặn trên lấy từ `deriveThresholds` (tối ưu cao + 10), khác sức chứa theo loại đất của simulator (cát 74, thịt 82, sét 88, có thoát nước trọng lực khi vượt): sau mưa lớn độ ẩm thật có thể vượt mức chặn.
 
 Lỗi nguồn thời tiết trả 502. Hệ số mặc định chỉ là giá trị khởi tạo: PHẢI chạy `/model/calibrate` bằng dữ liệu thật trước khi tin dự đoán (controller bỏ qua dự đoán khi `calibrated = false`).
 
@@ -186,7 +203,7 @@ npm run eval -- zone-B.csv 55,80
 node -e 'process.stdout.write(JSON.stringify({zoneId:"zone-B",csv:require("fs").readFileSync("zone-B.csv","utf8")}))' \n  | curl -X POST -H 'Content-Type: application/json' --data-binary @- http://localhost:3012/model/calibrate
 ```
 
-`export-samples` quy giờ thật sang giờ ruộng theo `--scale` (mặc định suy từ `.env` hiện tại; phải là tỉ lệ LÚC thu dữ liệu), gom bản tin chất lượng tốt thành bước 1 giờ ruộng (trung bình độ ẩm đất và nhiệt độ), tính khoảng van mở từ bảng `commands` (từ lúc van xác nhận tới lệnh đóng hoặc hết `durationSec`), và ghi `rain = 0`. Cùng file CSV có thể gửi cho `/model/calibrate`.
+`export-samples` quy giờ thật sang giờ ruộng theo `--scale` (mặc định suy từ `.env` hiện tại; phải là tỉ lệ LÚC thu dữ liệu), gom bản tin chất lượng tốt thành bước 1 giờ ruộng (trung bình độ ẩm đất, nhiệt độ, độ ẩm không khí và ánh sáng; CSV `ts,moisture,temp,rain,open,rh,lux`, ô rỗng khi bước không có số đo, CSV 5/6 cột cũ vẫn đọc được), tính khoảng van mở từ bảng `commands` (từ lúc van xác nhận tới lệnh đóng hoặc hết `durationSec`), và ghi `rain = 0`. Cùng file CSV có thể gửi cho `/model/calibrate`.
 
 Lưu ý về dữ liệu:
 - Pipeline không có số đo mưa. Lấy mẫu fit trong lúc simulator bật hạn hán (khi đó mưa = 0 là đúng thật); hệ số mưa `rainGain` vì vậy không được fit.
@@ -252,6 +269,19 @@ npm run dev:analytics   # không cần cho vòng tưới
 
 Không có hạ tầng: đặt `ENABLE_DEV_INGEST=1`, chạy `npm run dev:twin`, rồi `npm run fake-feed`.
 
+### Console (`services/console`)
+
+Trang React + Vite, chỉ gọi API bằng đường dẫn tương đối `/api/<service>/...` (hợp đồng trong `docs/console-page-guide.md`).
+Khi dev, `vite.config.ts` proxy `/api/twin|sim|analytics` tới Traefik của k3d (`127.0.0.1:${K3D_PORT:-8080}`, kèm header `Host: <service>.localhost`) và `/api/controller` tới `CONTROLLER_URL` (mặc định `http://localhost:3011`, cần port-forward ở trên).
+
+```bash
+kubectl -n farm port-forward deploy/controller 3011:3011   # terminal riêng
+npm run dev -w @digital-twin/console                        # http://localhost:5173
+npm run build -w @digital-twin/console                      # services/console/dist
+```
+
+Trang: Tổng quan (zone realtime qua SSE), Kịch bản demo (hạn hán, lỗi cảm biến, van tay), Tưới & dự đoán (lượt tưới, twin so với simulator, dự đoán, what-if), Cảnh báo, Dữ liệu & hệ thống. Đóng gói (nginx, Helm, Ingress, proxy `/api/controller`) do C làm.
+
 ### Kiểm thử vòng tưới (đã chạy đạt ngày 2026-11-21)
 
 Để thấy kết quả trong vài phút, đặt trong `.env`: `SIMULATOR_TICK_INTERVAL_MS=1000` (nhanh 300 lần) và `SIMULATOR_DROUGHT_MODE=true`, rồi chạy lại cả bốn service. Mọi service đọc cùng `.env` nên tự dùng chung tỉ lệ; không cần chỉnh `CTRL_*`.
@@ -275,4 +305,6 @@ API của simulator (Role A) để tạo tình huống:
 
 - Lỗi `drift` của simulator không có cờ chất lượng riêng; chỉ phát hiện được khi giá trị vượt giới hạn vật lý (`out_of_range`).
 - Không có số đo mưa (xem mục 2 và 3).
-- C cần: image (mục 4), các biến môi trường ở trên, import `monitoring/grafana/farm-twin.json`.
+- Mô hình nước chỉ hiệu chỉnh được bằng dữ liệu lúc hạn hán (mục 3); lúc thời tiết thường dự đoán thiên về khô.
+- Khu B (đất cát) khi hạn hán khô nhanh hơn lượng nước van bù được với `CTRL_MAX_RUN_SEC`/`CTRL_MIN_REST_SEC` mặc định (van mở tối đa khoảng 1/3 thời gian): nằm dưới ngưỡng khô khoảng 50 % thời gian, có hay không có dự đoán.
+- C cần: image (mục 4), các biến môi trường ở trên, import `monitoring/grafana/farm-twin.json`, đóng gói console và proxy `/api/controller`.
