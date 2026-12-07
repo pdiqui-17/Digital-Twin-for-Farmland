@@ -65,7 +65,7 @@ spec:
       annotations:
         # Đổi cấu hình/ACL/tên tài khoản thì pod tự khởi động lại.
         # Đổi MẬT KHẨU trong Secret thì phải: kubectl -n farm rollout restart statefulset/mosquitto
-        checksum/config: {{ $cfgHash }}
+        checksum/config: {{ $cfgHash | quote }}
     spec:
       # Tắt biến <SERVICE>_PORT=tcp://... tự sinh: trùng tên ANALYTICS_PORT, CONTROLLER_PORT, KAFKA_*...
       enableServiceLinks: false
