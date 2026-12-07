@@ -1,0 +1,72 @@
+{{- if and .Values.mosquitto.enabled .Values.mosquitto.tls.enabled }}
+{{- $tls := .Values.mosquitto.tls }}
+{{- $ns := .Release.Namespace }}
+# PKI nội bộ cho MQTT (cert-manager):
+#   Issuer tự ký -> chứng chỉ CA (farm-mqtt-ca) -> Issuer CA -> chứng chỉ server Mosquitto
+# Không dùng Let's Encrypt: broker chỉ có tên nội bộ trong cluster (mosquitto.<ns>.svc).
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: farm-selfsigned
+  labels:
+    {{- include "farm-infra.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: farm-mqtt-ca
+  labels:
+    {{- include "farm-infra.labels" . | nindent 4 }}
+spec:
+  isCA: true
+  commonName: farm-mqtt-ca
+  secretName: farm-mqtt-ca
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: farm-selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: farm-mqtt-ca
+  labels:
+    {{- include "farm-infra.labels" . | nindent 4 }}
+spec:
+  ca:
+    secretName: farm-mqtt-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $tls.secretName }}
+  labels:
+    {{- include "farm-infra.labels" . | nindent 4 }}
+    app.kubernetes.io/name: mosquitto
+spec:
+  secretName: {{ $tls.secretName }}
+  commonName: mosquitto
+  # Tên client dùng để kết nối phải nằm ở đây, nếu không client từ chối (hostname mismatch)
+  dnsNames:
+    - mosquitto
+    - mosquitto.{{ $ns }}
+    - mosquitto.{{ $ns }}.svc
+    - mosquitto.{{ $ns }}.svc.cluster.local
+  duration: {{ $tls.duration }}
+  renewBefore: {{ $tls.renewBefore }}
+  usages:
+    - server auth
+    - digital signature
+    - key encipherment
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  issuerRef:
+    name: farm-mqtt-ca
+    kind: Issuer
+{{- end }}

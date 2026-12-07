@@ -38,6 +38,14 @@ mqttAuth:
   deviceUser: farm-device
   serviceUser: farm-service
 
+# MQTT qua TLS (khớp mosquitto.tls trong chart farm-infra). Áp dụng cho service có mqttRole:
+# ghi đè MQTT_BROKER_URL và mount ca.crt; Node.js tin CA qua NODE_EXTRA_CA_CERTS nên không sửa code service.
+mqttTls:
+  enabled: true
+  brokerUrl: mqtts://mosquitto:8883
+  # Secret chứa chứng chỉ server do cert-manager tạo; chỉ khóa ca.crt được mount vào pod
+  caSecret: mosquitto-tls
+
 # Từng service. Khóa của map = tên Deployment/Service, image = <registry>/dtf-<khóa>.
 services:
   simulator:

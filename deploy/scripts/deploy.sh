@@ -7,7 +7,7 @@
 #   ENV_FILE=.env.cloud    file chứa mật khẩu (mặc định .env ở gốc repo)
 #   FORCE_CONTEXT=1        bỏ qua kiểm tra context (local phải là k3d-*, cloud thì không được là k3d-*)
 #
-# Thứ tự: Secret -> monitoring -> farm-infra (đợi Ready) -> farm-twin (Job migrate chạy trước).
+# Thứ tự: Secret -> monitoring -> cert-manager (nếu chưa có) -> farm-infra (đợi Ready) -> farm-twin (Job migrate chạy trước).
 set -euo pipefail
 
 ENVIRONMENT="${1:-local}"
@@ -34,7 +34,7 @@ if [ "${FORCE_CONTEXT:-0}" != 1 ]; then
   fi
 fi
 
-echo ">> 1/4 Secret"
+echo ">> 1/5 Secret"
 "$ROOT/deploy/scripts/create-secrets.sh" "$ENV_FILE"
 
 MONITORING=1
@@ -42,7 +42,7 @@ MONITORING=1
 
 # Cài monitoring trước farm-twin để CRD ServiceMonitor có sẵn khi values-cloud bật serviceMonitor
 if [ "$MONITORING" = 1 ]; then
-  echo ">> 2/4 Prometheus + Grafana"
+  echo ">> 2/5 Prometheus + Grafana"
   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
   helm repo update prometheus-community >/dev/null
   mon_args=(-f "$ROOT/deploy/monitoring/kube-prometheus-stack-values.yaml")
@@ -58,13 +58,24 @@ if [ "$MONITORING" = 1 ]; then
     | kubectl label --local -f - grafana_dashboard=1 -o yaml \
     | kubectl apply -f -
 else
-  echo ">> 2/4 Bỏ qua monitoring"
+  echo ">> 2/5 Bỏ qua monitoring"
 fi
 
-echo ">> 3/4 Hạ tầng (TimescaleDB, Kafka, Mosquitto, MinIO)"
+# cert-manager: cấp chứng chỉ TLS cho Mosquitto (CA nội bộ) và HTTPS của Ingress (Let's Encrypt, cloud).
+# Chỉ cài khi cluster chưa có, để không nâng cấp ngoài ý muốn bản đã cài tay trên VM.
+if kubectl get crd certificates.cert-manager.io >/dev/null 2>&1; then
+  echo ">> 3/5 cert-manager đã có"
+else
+  echo ">> 3/5 Cài cert-manager"
+  helm repo add jetstack https://charts.jetstack.io >/dev/null 2>&1 || true
+  helm repo update jetstack >/dev/null
+  helm upgrade --install cert-manager jetstack/cert-manager -n cert-manager --create-namespace     --set crds.enabled=true --wait --timeout 10m
+fi
+
+echo ">> 4/5 Hạ tầng (TimescaleDB, Kafka, Mosquitto, MinIO)"
 helm upgrade --install farm-infra "$HELM_DIR/farm-infra" -n "$NS" --wait --timeout 10m
 
-echo ">> 4/4 Ứng dụng (Job migrate + 5 service)"
+echo ">> 5/5 Ứng dụng (Job migrate + 5 service)"
 twin_args=(-f "$HELM_DIR/farm-twin/values.yaml" -f "$HELM_DIR/farm-twin/values-$ENVIRONMENT.yaml")
 [ -n "$TAG" ] && twin_args+=(--set "image.tag=$TAG")
 [ "$MONITORING" = 0 ] && twin_args+=(--set serviceMonitor.enabled=false)
