@@ -11,7 +11,7 @@ const score = (errs: number[]): Score => ({ mae: mae(errs), rmse: rmse(errs) });
 
 /**
  * Đánh giá rolling-origin trên tập test: tại mỗi điểm gốc, dự đoán h bước tới rồi so với thực tế.
- * Mô hình được cấp đầu vào THỰC TẾ của tương lai (nhiệt độ, mưa, van): đo chất lượng mô hình nước,
+ * Mô hình được cấp đầu vào THỰC TẾ của tương lai (nhiệt độ, độ ẩm không khí, ánh sáng, mưa, van): đo chất lượng mô hình nước,
  * không đo chất lượng dự báo thời tiết.
  * Baseline: persistence (giữ giá trị cuối) và linear-trend (ngoại suy xu hướng `trendWindow` bước gần nhất).
  */
@@ -24,7 +24,7 @@ export function evaluate(
     for (let i = trendWindow; i + h < test.length; i += stride) {
       const truth = test[i + h]!.moisture;
       const m0 = test[i]!.moisture;
-      const inputs = test.slice(i, i + h).map((s) => ({ temp: s.temp, rain: s.rain, open: s.open }));
+      const inputs = test.slice(i, i + h).map((s) => ({ temp: s.temp, rain: s.rain, open: s.open, rh: s.rh, lux: s.lux }));
       const pred = simulate(m0, params, inputs, dtHours, fieldCapacity)[h - 1]!;
       const slope = (m0 - test[i - trendWindow]!.moisture) / trendWindow;
       em.push(pred - truth); ep.push(m0 - truth); el.push(m0 + slope * h - truth);

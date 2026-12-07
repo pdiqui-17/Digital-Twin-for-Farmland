@@ -1,5 +1,5 @@
 import { leastSquares } from "./linalg";
-import { PARAM_NAMES, type ParamName, type Params } from "./waterBalance";
+import { PARAM_NAMES, vpdKpa, type ParamName, type Params } from "./waterBalance";
 
 export interface Sample {
   tsMs: number;
@@ -8,6 +8,10 @@ export interface Sample {
   rain: number;     // mm/h
   /** Phần thời gian van mở trong bước, 0..1 (dữ liệu từ lịch tưới hoặc DB). */
   open: number;
+  /** Độ ẩm không khí trung bình trong bước (%), tùy chọn. Thiếu thì bước đó không đóng góp vào hệ số VPD. */
+  rh?: number;
+  /** Ánh sáng trung bình trong bước (lux), tùy chọn. Thiếu (hoặc thiếu rh) thì bước đó không đóng góp vào hệ số VPD × ánh sáng. */
+  lux?: number;
 }
 
 export interface CalibrationResult {
@@ -24,10 +28,12 @@ const featureRow = (s: Sample, dt: number): Record<ParamName, number> => ({
   evapPerC: -s.temp * dt,
   irrigGain: s.open * dt,
   rainGain: s.rain * dt,
+  evapPerVpd: s.rh === undefined ? 0 : -vpdKpa(s.temp, s.rh) * dt,
+  evapPerVpdLight: s.rh === undefined || s.lux === undefined ? 0 : -vpdKpa(s.temp, s.rh) * (s.lux / 10_000) * dt,
 });
 
 /**
- * Fit 4 hệ số bằng bình phương tối thiểu trên Δm. Ràng buộc hệ số >= 0 bằng active-set đơn giản:
+ * Fit 6 hệ số bằng bình phương tối thiểu trên Δm. Ràng buộc hệ số >= 0 bằng active-set đơn giản:
  * hệ số âm nhất bị loại rồi fit lại. Dòng có độ ẩm chạm sức chứa ruộng bị bỏ (nước thoát, mô hình tuyến tính không đúng).
  */
 export function calibrate(samples: Sample[], fieldCapacity: number, maxGapHours = 3): CalibrationResult {
@@ -59,7 +65,8 @@ export function calibrate(samples: Sample[], fieldCapacity: number, maxGapHours 
 
   const params: Params = {
     evapBase: coef.evapBase ?? 0, evapPerC: coef.evapPerC ?? 0,
-    irrigGain: coef.irrigGain ?? 0, rainGain: coef.rainGain ?? 0,
+    irrigGain: coef.irrigGain ?? 0, rainGain: coef.rainGain ?? 0, evapPerVpd: coef.evapPerVpd ?? 0,
+    evapPerVpdLight: coef.evapPerVpdLight ?? 0,
   };
   for (const n of PARAM_NAMES) if (!unidentified.includes(n) && coef[n] === undefined) unidentified.push(n);
 

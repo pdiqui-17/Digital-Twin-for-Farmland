@@ -79,6 +79,28 @@ describe("đầu cuối: dữ liệu giờ thật ở 300 lần -> mẫu giờ r
   });
 });
 
+const NL = String.fromCharCode(10);
+describe("parseCsv & độ ẩm không khí", () => {
+  it("CSV 5 cột cũ: không có rh; CSV 6 cột: có rh, ô rỗng là thiếu", () => {
+    const old = parseCsv("ts,moisture,temp,rain,open" + NL + "2026-11-21T00:00:00Z,50,20,0,0");
+    expect(old).toHaveLength(1); expect(old[0]!.rh).toBeUndefined();
+    const s = parseCsv(["ts,moisture,temp,rain,open,rh", "2026-11-21T00:00:00Z,50,20,0,0,65.5", "2026-11-21T01:00:00Z,50,20,0,0,"].join(NL));
+    expect(s.map((x) => x.rh)).toEqual([65.5, undefined]);
+    const l = parseCsv(["ts,moisture,temp,rain,open,rh,lux", "2026-11-21T00:00:00Z,50,20,0,0,65,42000", "2026-11-21T01:00:00Z,50,20,0,0,65,"].join(NL));
+    expect(l.map((x) => x.lux)).toEqual([42000, undefined]);
+  });
+  it("buildFieldSamples lấy trung bình air_humidity mỗi bước; bước không có thì bỏ trường", () => {
+    const r = readings(120, 5, () => 50, () => 20);
+    for (let s = 0; s < 60; s += 5) r.push({ tsMs: sec(s), type: "air_humidity", value: s < 30 ? 60 : 80 });
+    for (let s = 0; s < 60; s += 5) r.push({ tsMs: sec(s), type: "light_intensity", value: 1000 });
+    const out = buildFieldSamples(r, [], { timeScale: 60 });
+    expect(out[0]!.rh).toBeCloseTo(70);
+    expect(out[0]!.lux).toBe(1000);
+    expect(out[1]!.rh).toBeUndefined();
+    expect(out[1]!.lux).toBeUndefined();
+  });
+});
+
 describe("parseCsv", () => {
   it("open nhận giá trị lẻ 0..1 và bị kẹp trong khoảng", () => {
     const s = parseCsv("ts,moisture,temp,rain,open\n2026-11-21T00:00:00Z,50,20,0,0.25\n2026-11-21T01:00:00Z,50,20,0,3");

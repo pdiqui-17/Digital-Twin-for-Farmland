@@ -35,6 +35,30 @@ describe("Analytics API", () => {
     expect(strict.scenarios[0].hoursBelowOptimal).toBe(6);
     expect((await post("/whatif", body(70, 40))).status).toBe(400);
   });
+  it("humidity: thiếu thì như cũ, ngoài 0..100 thì 400", async () => {
+    const a = await (await post("/forecast", { moisture: 30, horizonHours: 3, temp: 30 })).json();
+    const b = await (await post("/forecast", { moisture: 30, horizonHours: 3, temp: 30, humidity: 20 })).json();
+    expect(b.points).toEqual(a.points); // hệ số mặc định evapPerVpd = 0: độ ẩm không khí không đổi kết quả
+    expect((await post("/forecast", { moisture: 30, temp: 30, humidity: 120 })).status).toBe(400);
+    expect((await post("/whatif", { moisture: 30, temp: 30, humidity: "x", schedules: [{ name: "a", windows: [] }] })).status).toBe(400);
+  });
+  it("weather[] theo giờ: giờ h dùng phần tử h, thiếu thì lặp phần tử cuối; sai thì 400", async () => {
+    const s = createApp({ weather: new ConstantWeather(), model: { params: { evapBase: 0, evapPerC: 0, irrigGain: 3, rainGain: 0, evapPerVpd: 0, evapPerVpdLight: 0.05 }, fit: null, zones: {} } }).listen(0);
+    const b = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+    const fc = async (body: object) => fetch(b + "/forecast", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ moisture: 50, horizonHours: 4, ...body }) });
+    try {
+      const night = { temp: 20, humidity: 80, light: 0 }, noon = { temp: 30, humidity: 40, light: 80_000 };
+      const j = await (await fc({ weather: [night, noon] })).json();
+      const ms = j.points.map((p: { moisture: number }) => p.moisture);
+      expect(ms[0]).toBe(50);                       // đêm: 0 lux -> không mất nước
+      expect(ms[1]).toBeLessThan(50);               // trưa nắng
+      expect(ms[2] - ms[3]).toBeCloseTo(ms[1] - ms[2], 6); // giờ 3, 4 lặp phần tử cuối
+      const light = await (await fc({ temp: 30, humidity: 40, light: 0 })).json();
+      expect(light.points[3].moisture).toBe(50);    // light đi cùng temp
+      for (const bad of [{ weather: [] }, { weather: [{ temp: "x" }] }, { weather: [{ temp: 20, light: -1 }] }, { weather: [{ temp: 20, humidity: 101 }] }, { temp: 20, light: -5 }, { weather: Array(73).fill(night) }])
+        expect((await fc(bad)).status).toBe(400);
+    } finally { await new Promise<void>((r) => s.close(() => r())); }
+  });
   it("/metrics đếm request", async () => {
     const text = await (await fetch(base + "/metrics")).text();
     expect(text).toContain("analytics_requests_total");
