@@ -19,3 +19,6 @@ npm run eval             # MAE/RMSE mô hình dự đoán của Analytics
 Chạy toàn hệ thống và kiểm thử vòng tưới: `docs/api.md`, mục 5; image container của Role B: mục 4.
 
 Triển khai Kubernetes (k3d local / k3s cloud, Helm): `deploy/README.md`.
+
+Kiến trúc hệ thống (tổng quan, luồng dữ liệu, hạ tầng, bảo mật, đánh giá): [`docs/architecture/`](docs/architecture/README.md).
+Thực nghiệm co giãn, tự phục hồi, cập nhật không gián đoạn: [`load-test/`](load-test/README.md).
