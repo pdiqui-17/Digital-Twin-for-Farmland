@@ -17,15 +17,22 @@ export function resample(rows: Sample[], stepMin: number): Sample[] {
   return out;
 }
 
-/** CSV: ts,moisture,temp,rain,open  (dòng đầu là header; open 0..1). Bỏ qua dòng hỏng. */
+/**
+ * CSV: ts,moisture,temp,rain,open[,rh[,lux]]  (dòng đầu là header; open 0..1; rh = độ ẩm không khí %, lux = ánh sáng,
+ * tùy chọn: CSV 5/6 cột cũ vẫn đọc được, ô rỗng/không phải số coi là thiếu). Bỏ qua dòng hỏng.
+ */
 export function parseCsv(text: string): Sample[] {
   const out: Sample[] = [];
   for (const line of text.trim().split(/\r?\n/).slice(1)) {
-    const [ts, m, t, r, o] = line.split(",");
+    const [ts, m, t, r, o, h, l] = line.split(",");
     const open = Number(o);
+    const opt = (x: string | undefined) => (x === undefined || x.trim() === "" ? NaN : Number(x));
+    const rh = opt(h), lux = opt(l);
     const s: Sample = {
       tsMs: Date.parse(ts ?? ""), moisture: Number(m), temp: Number(t), rain: Number(r),
       open: Number.isFinite(open) ? Math.min(1, Math.max(0, open)) : 0,
+      ...(Number.isFinite(rh) ? { rh: Math.min(100, Math.max(0, rh)) } : {}),
+      ...(Number.isFinite(lux) ? { lux: Math.max(0, lux) } : {}),
     };
     if ([s.tsMs, s.moisture, s.temp, s.rain].every(Number.isFinite)) out.push(s);
   }

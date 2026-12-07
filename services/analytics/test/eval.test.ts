@@ -16,7 +16,7 @@ describe("metrics", () => {
 
 describe("evaluate", () => {
   it("mô hình đúng trên dữ liệu không nhiễu thì sai số ~0 và thắng baseline", () => {
-    const p: Params = { evapBase: 0.2, evapPerC: 0.01, irrigGain: 3, rainGain: 1.5 };
+    const p: Params = { evapBase: 0.2, evapPerC: 0.01, irrigGain: 3, rainGain: 1.5, evapPerVpd: 0, evapPerVpdLight: 0 };
     const inputs = Array.from({ length: 120 }, (_, i) => ({ temp: 25 + 5 * Math.sin(i / 4), rain: i % 17 === 0 ? 2 : 0, open: (i % 9 < 2 ? 1 : 0) as 0 | 1 }));
     const traj = [30, ...simulate(30, p, inputs, 1, 40)];
     const test: Sample[] = inputs.map((u, i) => ({ tsMs: i * 3_600_000, moisture: traj[i]!, ...u }));
@@ -76,6 +76,13 @@ describe("OpenMeteoProvider", () => {
     expect(a[1]).toEqual({ temp: 22, rain: 1.5 });
     await p.hourly(21, 105, 2);
     expect(calls()).toBe(1);
+  });
+  it("có relative_humidity_2m, shortwave_radiation thì trả rh, lux theo giờ (null thì bỏ)", async () => {
+    const withRh = { hourly: { ...body.hourly, relative_humidity_2m: [90, 80, null, 60], shortwave_radiation: [0, 100, null, 500] } };
+    const f = (async () => ({ ok: true, status: 200, json: async () => withRh })) as unknown as typeof fetch;
+    const a = await new OpenMeteoProvider(f, 60_000, () => now).hourly(21, 105, 3);
+    expect(a.map((x) => x.rh)).toEqual([80, undefined, 60]);
+    expect(a.map((x) => x.lux)).toEqual([100 * 115, undefined, 500 * 115]); // bức xạ W/m² -> lux, cùng hệ số simulator
   });
   it("lỗi HTTP ném lỗi", async () => {
     await expect(new OpenMeteoProvider(mkFetch(false).f, 60_000, () => now).hourly(21, 105, 2)).rejects.toThrow();

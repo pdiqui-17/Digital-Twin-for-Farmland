@@ -148,3 +148,18 @@ describe("POST /ingest (dev)", () => {
     await new Promise<void>((r) => s.close(() => r()));
   });
 });
+
+describe("GET /stats/data", () => {
+  it("đếm bản ghi theo zone/loại/chất lượng trong khoảng thời gian", async () => {
+    const t = new Date().toISOString();
+    history.append(rd({ ts: t }));
+    history.append(rd({ ts: t, quality: "out_of_range" }));
+    history.append(rd({ ts: t }));
+    history.append(rd({ ts: "2020-01-01T00:00:00Z" }));
+    const j = await (await fetch(`${base}/stats/data?minutes=5`)).json();
+    expect(j.latency).toBeNull();
+    const ok = j.counts.find((c: { quality: string }) => c.quality === "ok");
+    expect(ok).toMatchObject({ zoneId: "zone-A", sensorType: "soil_moisture", count: 2 });
+    expect(j.counts).toHaveLength(2);
+  });
+});

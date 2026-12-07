@@ -91,6 +91,13 @@ describe("HttpForecastSource", () => {
     expect(f.calls[0]!.url).toBe("http://a/forecast");
     expect(f.calls[0]!.body).toEqual({ zoneId: "zone-A", moisture: 47, temp: 31, horizonHours: 2, optimalMin: 45, optimalMax: 70 });
   });
+  it("gửi độ ẩm không khí và ánh sáng của twin khi có số đo", async () => {
+    const f = fake({ calibrated: true, points: [{ hour: 1, moisture: 46 }] });
+    const z = zone({ moisture: 47, temp: 31 });
+    await new HttpForecastSource("http://a", 1000, f.fn).predict({ ...z, metrics: { ...z.metrics, airHumidity: 42, lightIntensity: 61000 } }, 1);
+    expect(f.calls[0]!.body.humidity).toBe(42);
+    expect(f.calls[0]!.body.light).toBe(61000);
+  });
   it("chưa calibrate -> null; HTTP lỗi -> throw", async () => {
     expect(await new HttpForecastSource("http://a", 1000, fake({ calibrated: false, points: [{ hour: 1, moisture: 40 }] }).fn).predict(zone(), 1)).toBeNull();
     await expect(new HttpForecastSource("http://a", 1000, fake({}, 502).fn).predict(zone(), 1)).rejects.toThrow("analytics 502");

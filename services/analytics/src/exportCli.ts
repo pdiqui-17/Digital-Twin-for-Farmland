@@ -5,7 +5,7 @@ import { simTimeScale } from "@digital-twin/shared";
 import { buildFieldSamples, openIntervalsFromCommands, type CommandRow, type RawReading } from "./domain/fieldSamples";
 
 // Dùng: npm run export-samples -- --zone zone-B --from 2026-11-21T06:00:00Z [--to ISO] [--scale 300] > zone-B.csv
-// Ghi CSV ts,moisture,temp,rain,open (giờ ruộng, bước 1 giờ) cho `npm run eval -- zone-B.csv 55,80`
+// Ghi CSV ts,moisture,temp,rain,open,rh,lux (giờ ruộng, bước 1 giờ; rh = độ ẩm không khí, lux = ánh sáng, rỗng nếu bước không có) cho `npm run eval -- zone-B.csv 55,80`
 // hoặc body của POST /model/calibrate. Chỉ nên lấy khoảng thời gian simulator bật hạn hán (rain = 0).
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
 const env = process.env;
@@ -36,7 +36,7 @@ async function main() {
       `SELECT (extract(epoch FROM ts) * 1000)::bigint AS ms, sensor_type, value
          FROM sensor_readings
         WHERE zone_id = $1 AND ts >= $2 AND ts < $3
-          AND sensor_type IN ('soil_moisture', 'air_temperature')
+          AND sensor_type IN ('soil_moisture', 'air_temperature', 'air_humidity', 'light_intensity')
           AND quality IN ('ok', 'noisy_smoothed')
         ORDER BY ts`,
       [zone, from, to],
@@ -53,9 +53,9 @@ async function main() {
     }));
     const samples = buildFieldSamples(raw, openIntervalsFromCommands(cmds), { timeScale: scale });
 
-    console.log("ts,moisture,temp,rain,open");
+    console.log("ts,moisture,temp,rain,open,rh,lux");
     for (const s of samples)
-      console.log(`${new Date(s.tsMs).toISOString()},${s.moisture.toFixed(3)},${s.temp.toFixed(2)},${s.rain},${s.open.toFixed(3)}`);
+      console.log(`${new Date(s.tsMs).toISOString()},${s.moisture.toFixed(3)},${s.temp.toFixed(2)},${s.rain},${s.open.toFixed(3)},${s.rh === undefined ? "" : s.rh.toFixed(1)},${s.lux === undefined ? "" : s.lux.toFixed(0)}`);
     const openHours = samples.reduce((a, s) => a + s.open, 0);
     console.error(`${zone}: ${raw.length} bản tin, ${cmds.length} lệnh -> ${samples.length} mẫu giờ ruộng (tỉ lệ ${scale}x), van mở tổng ${openHours.toFixed(1)} giờ ruộng`);
   } finally {

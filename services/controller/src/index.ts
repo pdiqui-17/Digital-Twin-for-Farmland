@@ -1,4 +1,3 @@
-import express from "express";
 import client from "prom-client";
 import { config, databaseUrl, irrigation, timeScale } from "./config";
 import { Controller } from "./controller";
@@ -6,8 +5,9 @@ import { defaultRules } from "./domain/alerts";
 import { HttpForecastSource, HttpTwinSource } from "./adapters/http";
 import { LogCommandPublisher, MqttCommandPublisher } from "./adapters/mqtt";
 import { ConsoleNotifier, TelegramNotifier } from "./adapters/notifier";
-import { MemoryAlertStore, MemoryCommandStore } from "./adapters/memory";
-import type { AlertPublisher, AlertStore, CommandPublisher, CommandStore, Notifier } from "./adapters/ports";
+import { MemoryAlertStore, MemoryCommandStore, MemoryReportStore } from "./adapters/memory";
+import type { AlertPublisher, AlertStore, CommandPublisher, CommandStore, Notifier, ReportStore } from "./adapters/ports";
+import { createApp } from "./app";
 
 const registry = new client.Registry();
 client.collectDefaultMetrics({ register: registry });
@@ -17,14 +17,17 @@ const tickErrors = new client.Counter({ name: "controller_tick_errors_total", he
 const predictions = new client.Counter({ name: "controller_predictions_total", help: "Lần hỏi dự đoán analytics: ok | none (chưa calibrate) | error", labelNames: ["result"], registers: [registry] });
 
 async function main() {
-  let commandStore: CommandStore = new MemoryCommandStore();
-  let alertStore: AlertStore = new MemoryAlertStore();
+  const memCommands = new MemoryCommandStore(), memAlerts = new MemoryAlertStore();
+  let commandStore: CommandStore = memCommands;
+  let alertStore: AlertStore = memAlerts;
+  let reports: ReportStore = new MemoryReportStore(memCommands, memAlerts);
   if (config.store === "pg") {
     const { Pool } = await import("pg");
-    const { PgCommandStore, PgAlertStore } = await import("./adapters/pg");
+    const { PgCommandStore, PgAlertStore, PgReportStore } = await import("./adapters/pg");
     const pool = new Pool({ connectionString: databaseUrl() });
     commandStore = new PgCommandStore(pool);
     alertStore = new PgAlertStore(pool);
+    reports = new PgReportStore(pool);
   }
   const rawPublisher: CommandPublisher = config.mqttUrl
     ? new MqttCommandPublisher(config.mqttUrl, config.mqttUsername, config.mqttPassword)
@@ -63,10 +66,19 @@ async function main() {
   setInterval(() => void tick(), config.tickSec * 1000);
   void tick();
 
-  const app = express();
-  app.get("/healthz", (_q, r) => { r.json({ ok: true }); });
-  app.get("/readyz", (_q, r) => { lastTickOk ? r.json({ ready: true }) : r.status(503).json({ ready: false }); });
-  app.get("/metrics", async (_q, r) => { r.set("Content-Type", registry.contentType); r.send(await registry.metrics()); });
+  const predictionCount = async () => {
+    const m = await predictions.get();
+    const out: Record<string, number> = { ok: 0, none: 0, error: 0 };
+    for (const v of m.values) out[String(v.labels.result)] = v.value;
+    return out;
+  };
+  const app = createApp({
+    reports, registry, ready: () => lastTickOk,
+    status: async () => ({
+      store: config.store, timeScale, tickSec: config.tickSec, autoIrrigation: config.autoIrrigation,
+      predict: config.predict, predictHours: config.predictHours, lastTickOk, predictions: await predictionCount(),
+    }),
+  });
   app.listen(config.port, () => console.log(`controller listening on :${config.port} (store=${config.store}, twin=${config.twinUrl}, mqtt=${config.mqttUrl ?? "log"})`
     + `\n  timeScale=${timeScale}x -> real seconds: tick=${config.tickSec} maxRun=${irrigation.maxRunSec} minRest=${irrigation.minRestSec}`
     + ` alertCooldown=${config.alertCooldownSec} ackTimeout=${irrigation.ackTimeoutSec}`

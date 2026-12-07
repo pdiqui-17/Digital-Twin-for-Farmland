@@ -19,7 +19,10 @@ export interface ScenarioResult {
 
 export interface WhatIfResult {
   scenarios: ScenarioResult[];
-  /** Ít giờ dưới điểm héo nhất, rồi ít stress tích lũy nhất; chênh lệch stress nhỏ (< 0.05 giờ) coi là hòa và chọn lịch dùng ít nước hơn. */
+  /**
+   * Ít giờ dưới điểm héo nhất, rồi ít stress tích lũy nhất (chênh < 0.05 giờ coi là hòa), rồi ít giờ dưới tối ưu,
+   * rồi độ ẩm thấp nhất cao hơn (chênh < 0.1 điểm % coi là hòa), cuối cùng là lịch dùng ít nước hơn.
+   */
   best: string | null;
 }
 
@@ -45,6 +48,8 @@ export function whatIf(
     (a, b) =>
       a.hoursBelowWiltingPoint - b.hoursBelowWiltingPoint ||
       (Math.abs(a.stressHours - b.stressHours) >= 0.05 ? a.stressHours - b.stressHours : 0) ||
+      a.hoursBelowOptimal - b.hoursBelowOptimal ||
+      (Math.abs(a.minMoisture - b.minMoisture) >= 0.1 ? b.minMoisture - a.minMoisture : 0) ||
       a.irrigationHours - b.irrigationHours,
   );
   return { scenarios, best: ranked[0]?.name ?? null };

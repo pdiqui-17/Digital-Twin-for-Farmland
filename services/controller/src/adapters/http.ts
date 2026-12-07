@@ -12,7 +12,9 @@ export class HttpTwinSource implements TwinSource {
 }
 
 /**
- * POST /forecast của analytics. Gửi nhiệt độ hiện tại của twin (`temp`) để analytics không dùng dự báo
+ * POST /forecast của analytics. Gửi nhiệt độ, độ ẩm không khí và ánh sáng hiện tại của twin (`temp`, `humidity`,
+ * `light`; số đo thiếu thì bỏ trường, analytics dùng giá trị giả định). Dự đoán chỉ vài giờ ruộng nên coi thời tiết
+ * không đổi là đủ để analytics không dùng dự báo
  * thời tiết ngoài, nên dự đoán khớp với nông trại đang chạy (kể cả simulator phát lại thời tiết cũ).
  * Lỗi mạng / timeout -> throw; hệ số chưa calibrate -> null.
  */
@@ -27,6 +29,8 @@ export class HttpForecastSource implements ForecastSource {
         zoneId: zone.zoneId,
         moisture: zone.metrics.soilMoisture,
         temp: zone.metrics.airTemperature,
+        humidity: zone.metrics.airHumidity ?? undefined,
+        light: zone.metrics.lightIntensity ?? undefined,
         horizonHours: hours,
         optimalMin: zone.thresholds.optimalLow,
         optimalMax: zone.thresholds.optimalHigh,

@@ -108,7 +108,13 @@ export class Controller {
           this.pendingClose.set(zone.zoneId, { commandId: dec.command.commandId, since: now.getTime(), timedOut: false });
       }
       const status = dec.note ? STATUS_ON[dec.note] : undefined;
-      if (status && cur.commandId) await this.d.commandStore.setStatus(cur.commandId, status, now);
+      if (status && cur.commandId) {
+        // Lúc xác nhận = lúc van báo trạng thái (valve.ts), không phải lúc tick này nhìn thấy; nếu không thì trễ
+        // xác nhận chỉ phản ánh chu kỳ tick. Giới hạn trong [lúc gửi lệnh, now] phòng lệch đồng hồ.
+        const reported = status === "acknowledged" && zone.valve.ts ? Date.parse(zone.valve.ts) : NaN;
+        const at = Number.isFinite(reported) ? new Date(Math.min(now.getTime(), Math.max(cur.since, reported))) : now;
+        await this.d.commandStore.setStatus(cur.commandId, status, at);
+      }
 
       if (dec.note === "ack_timeout") {
         const r = openAlert(this.book, this.valveAlertSpec(zone, `Zone ${zone.zoneId}: van không phản hồi lệnh mở`), now, this.d.alertCooldownSec ?? 600);

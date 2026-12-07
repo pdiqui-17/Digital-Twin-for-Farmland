@@ -5,8 +5,8 @@ import { calibrate, type CalibrationResult, type Sample } from "./domain/calibra
 import { parseCsv } from "./domain/dataset";
 import { forecast, type IrrigationWindow } from "./domain/forecast";
 import { whatIf, type Schedule } from "./domain/whatif";
-import { DEFAULT_PARAMS } from "./domain/waterBalance";
-import type { WeatherProvider } from "./domain/weather";
+import { DEFAULT_PARAMS, DEFAULT_RH } from "./domain/waterBalance";
+import type { HourlyWeather, WeatherProvider } from "./domain/weather";
 
 /** Tọa độ farm-01 trong seed của Role A (Lâm Đồng). */
 export const FARM_LAT = 11.9404;
@@ -17,6 +17,27 @@ export interface ZoneModel { params: typeof DEFAULT_PARAMS; fit: CalibrationResu
 export interface ModelState { params: typeof DEFAULT_PARAMS; fit: CalibrationResult | null; zones: Record<string, ZoneModel>; }
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+/** humidity tùy chọn: thiếu thì hợp lệ, có thì phải là số trong 0..100. */
+const okHumidity = (h: unknown) => h === undefined || (isNum(h) && h >= 0 && h <= 100);
+/** light tùy chọn: lux, 0..200 000. */
+const okLight = (l: unknown) => l === undefined || (isNum(l) && l >= 0 && l <= 200_000);
+/**
+ * weather tùy chọn: thời tiết theo giờ ruộng do người gọi cung cấp (vd. console dựng từ 24 giờ ruộng vừa qua),
+ * [{temp, humidity?, light?, rain?}], 1..72 phần tử. Thiếu: undefined; sai: null.
+ */
+const parseWeather = (w: unknown): HourlyWeather[] | undefined | null => {
+  if (w === undefined) return undefined;
+  if (!Array.isArray(w) || w.length < 1 || w.length > 72) return null;
+  const out: HourlyWeather[] = [];
+  for (const x of w) {
+    if (!x || !isNum(x.temp) || !okHumidity(x.humidity) || !okLight(x.light) || !(x.rain === undefined || (isNum(x.rain) && x.rain >= 0))) return null;
+    out.push({ temp: x.temp, rain: x.rain ?? 0, rh: x.humidity ?? DEFAULT_RH, ...(x.light === undefined ? {} : { lux: x.light }) });
+  }
+  return out;
+};
+/** Các trường thời tiết tùy chọn của /forecast và /whatif đều hợp lệ. */
+const okWeatherFields = (b: Record<string, unknown>) =>
+  (b.temp === undefined || isNum(b.temp)) && okHumidity(b.humidity) && okLight(b.light) && parseWeather(b.weather) !== null;
 const parseWindows = (w: unknown): IrrigationWindow[] | null => {
   if (!Array.isArray(w)) return null;
   const out: IrrigationWindow[] = [];
@@ -78,19 +99,28 @@ export function createApp(deps: {
   });
 
   /**
-   * Thời tiết cho dự đoán. Có body.temp: coi nhiệt độ không đổi và không mưa (người gọi là controller,
-   * đưa nhiệt độ hiện tại của twin, nên dự đoán khớp với nông trại đang chạy, kể cả simulator). Không có: hỏi provider.
+   * Thời tiết cho dự đoán, theo thứ tự ưu tiên:
+   * 1. body.weather: thời tiết theo giờ người gọi đưa (thiếu giờ thì lặp phần tử cuối).
+   * 2. body.temp: coi nhiệt độ, độ ẩm không khí (humidity, thiếu thì DEFAULT_RH), ánh sáng (light, thiếu thì DEFAULT_LUX)
+   *    không đổi và không mưa (controller đưa số đo hiện tại của twin cho dự đoán ngắn, nên khớp nông trại đang chạy,
+   *    kể cả simulator).
+   * 3. Không có: hỏi provider.
    */
-  const weatherFor = async (b: { lat?: number; lon?: number; temp?: unknown }, hours: number) =>
-    isNum(b.temp)
-      ? Array.from({ length: hours }, () => ({ temp: b.temp as number, rain: 0 }))
-      : deps.weather.hourly(b.lat ?? deps.defaultLat ?? FARM_LAT, b.lon ?? deps.defaultLon ?? FARM_LON, hours);
+  const weatherFor = async (b: { lat?: number; lon?: number; temp?: unknown; humidity?: unknown; light?: unknown; weather?: unknown }, hours: number) => {
+    const w = parseWeather(b.weather);
+    if (w) return w;
+    if (isNum(b.temp)) {
+      const now: HourlyWeather = { temp: b.temp, rain: 0, rh: isNum(b.humidity) ? b.humidity : DEFAULT_RH, ...(isNum(b.light) ? { lux: b.light } : {}) };
+      return Array.from({ length: hours }, () => now);
+    }
+    return deps.weather.hourly(b.lat ?? deps.defaultLat ?? FARM_LAT, b.lon ?? deps.defaultLon ?? FARM_LON, hours);
+  };
 
   app.post("/forecast", async (req, res) => {
-    const { moisture, horizonHours = 6, irrigation = [], temp } = req.body ?? {};
+    const { moisture, horizonHours = 6, irrigation = [] } = req.body ?? {};
     const win = parseWindows(irrigation);
     const th = thresholdsFor(req.body, defaults);
-    if (!isNum(moisture) || !isNum(horizonHours) || horizonHours < 1 || horizonHours > 48 || !win || !th || (temp !== undefined && !isNum(temp)))
+    if (!isNum(moisture) || !isNum(horizonHours) || horizonHours < 1 || horizonHours > 48 || !win || !th || !okWeatherFields(req.body))
       return void res.status(400).json({ error: "invalid_body" });
     const { params, calibrated } = paramsFor(req.body.zoneId);
     try {
@@ -104,7 +134,7 @@ export function createApp(deps: {
     const okSched = Array.isArray(schedules) && schedules.length >= 1 && schedules.length <= 10 &&
       schedules.every((s: Schedule) => typeof s?.name === "string" && parseWindows(s.windows));
     const th = thresholdsFor(req.body, defaults);
-    if (!isNum(moisture) || !isNum(horizonHours) || horizonHours < 1 || horizonHours > 72 || !okSched || !th)
+    if (!isNum(moisture) || !isNum(horizonHours) || horizonHours < 1 || horizonHours > 72 || !okSched || !th || !okWeatherFields(req.body))
       return void res.status(400).json({ error: "invalid_body" });
     try {
       const w = await weatherFor(req.body, horizonHours);

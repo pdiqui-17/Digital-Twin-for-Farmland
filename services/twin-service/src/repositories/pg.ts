@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import type { DataQuality, ZoneState } from "@digital-twin/shared";
-import type { HistoryPoint, HistoryQuery, HistoryRepository, TwinRepository } from "./types";
+import type { DataStats, HistoryPoint, HistoryQuery, HistoryRepository, TwinRepository } from "./types";
 
 /** Bảng twin_state (db/migrations/003): chỉ Twin Service ghi. */
 export class PgTwinRepository implements TwinRepository {
@@ -46,5 +46,27 @@ export class PgHistory implements HistoryRepository {
         quality: x.quality as DataQuality,
       }))
       .reverse();
+  }
+
+  async stats(since: string): Promise<DataStats> {
+    const c = await this.pool.query(
+      `SELECT zone_id, sensor_type, quality, count(*)::int AS n FROM sensor_readings
+       WHERE ts >= $1 GROUP BY zone_id, sensor_type, quality ORDER BY zone_id, sensor_type, quality`,
+      [since],
+    );
+    const l = await this.pool.query(
+      `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY d) AS p50,
+              percentile_cont(0.95) WITHIN GROUP (ORDER BY d) AS p95,
+              max(d) AS max, count(*)::int AS n
+       FROM (SELECT EXTRACT(EPOCH FROM (ingested_at - ts)) AS d FROM sensor_readings
+             WHERE ts >= $1 AND ingested_at IS NOT NULL) t`,
+      [since],
+    );
+    const x = l.rows[0];
+    return {
+      since,
+      counts: c.rows.map((r) => ({ zoneId: r.zone_id, sensorType: r.sensor_type, quality: r.quality, count: r.n })),
+      latency: x && x.n > 0 ? { p50: Number(x.p50), p95: Number(x.p95), max: Number(x.max), n: x.n } : null,
+    };
   }
 }

@@ -27,6 +27,7 @@ function overlapMs(intervals: OpenInterval[], a: number, b: number): number {
  * - Trục thời gian: giờ ruộng = t0 + (giờ thật - t0) × timeScale, t0 = bản tin đầu tiên.
  *   Một bước `stepFieldMin` phút ruộng ứng với stepFieldMin/timeScale phút thật.
  * - moisture, temp: trung bình độ ẩm đất / nhiệt độ không khí trong bước. Bước thiếu một trong hai bị bỏ;
+ *   rh, lux: trung bình độ ẩm không khí (air_humidity), ánh sáng (light_intensity) nếu bước có, không thì bỏ trường;
  *   calibrate tự bỏ cặp mẫu cách nhau quá xa (vd. simulator dừng rồi chạy lại).
  * - open: phần thời gian van mở trong khoảng TỪ GIỮA bước này TỚI GIỮA bước sau. Hiệu của hai trung bình
  *   liên tiếp phản ánh đúng khoảng đó, nên tưới được gán khớp với thay đổi độ ẩm nó gây ra.
@@ -39,25 +40,29 @@ export function buildFieldSamples(readings: RawReading[], intervals: OpenInterva
   const sorted = [...readings].sort((a, b) => a.tsMs - b.tsMs);
   const t0 = sorted[0]!.tsMs;
 
-  const buckets = new Map<number, { m: number[]; t: number[] }>();
+  const buckets = new Map<number, { m: number[]; t: number[]; h: number[]; l: number[] }>();
   for (const r of sorted) {
     const k = Math.floor((r.tsMs - t0) / stepRealMs);
-    const b = buckets.get(k) ?? { m: [], t: [] };
+    const b = buckets.get(k) ?? { m: [], t: [], h: [], l: [] };
     if (r.type === "soil_moisture") b.m.push(r.value);
     else if (r.type === "air_temperature") b.t.push(r.value);
+    else if (r.type === "air_humidity") b.h.push(r.value);
+    else if (r.type === "light_intensity") b.l.push(r.value);
     buckets.set(k, b);
   }
 
   const out: Sample[] = [];
   for (const k of [...buckets.keys()].sort((a, b) => a - b)) {
     const b = buckets.get(k)!;
-    const moisture = mean(b.m), temp = mean(b.t);
+    const moisture = mean(b.m), temp = mean(b.t), rh = mean(b.h), lux = mean(b.l);
     if (moisture === null || temp === null) continue;
     const from = t0 + (k + 0.5) * stepRealMs;
     out.push({
       tsMs: t0 + k * stepFieldMs,
       moisture, temp, rain: 0,
       open: overlapMs(intervals, from, from + stepRealMs) / stepRealMs,
+      ...(rh === null ? {} : { rh }),
+      ...(lux === null ? {} : { lux }),
     });
   }
   return out;

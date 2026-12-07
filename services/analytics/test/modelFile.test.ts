@@ -19,6 +19,14 @@ describe("modelFile", () => {
     saveModel(file, m);
     expect(loadModel(file)).toEqual(m);
   });
+  it("file ghi trước khi có VPD (thiếu evapPerVpd) -> evapPerVpd = 0", () => {
+    const { evapPerVpd: _, evapPerVpdLight: __, ...old } = { ...DEFAULT_PARAMS, irrigGain: 5 };
+    fs.writeFileSync(file, JSON.stringify({ params: old, fit: null, zones: { "zone-A": { params: old, fit: { params: old, rmseDelta: 1, nRows: 9, unidentified: [] } } } }));
+    const m = loadModel(file)!;
+    expect(m.params.evapPerVpd).toBe(0);
+    expect(m.zones["zone-A"]!.params).toEqual({ ...old, evapPerVpd: 0, evapPerVpdLight: 0 });
+    expect(m.zones["zone-A"]!.fit.params.evapPerVpd).toBe(0);
+  });
   it("file hỏng -> undefined, không làm sập service", () => {
     fs.writeFileSync(file, "{hỏng");
     expect(loadModel(file)).toBeUndefined();

@@ -72,6 +72,12 @@ export function createApp({ service, history, registry = new client.Registry(), 
     res.json({ zoneId: req.params.id, metric: type.data, points });
   });
 
+  // Thống kê chất lượng + độ trễ ingest của sensor_readings trong `minutes` phút gần nhất (1..1440, mặc định 60).
+  app.get("/stats/data", async (req, res) => {
+    const minutes = Math.min(1440, Math.max(1, Number(req.query.minutes ?? 60) || 60));
+    res.json(await history.stats(new Date(Date.now() - minutes * 60_000).toISOString()));
+  });
+
   // SSE: đẩy cập nhật zone theo thời gian thực. ?zone=<id> để lọc.
   app.get("/stream", (req, res) => {
     const only = typeof req.query.zone === "string" ? req.query.zone : null;
