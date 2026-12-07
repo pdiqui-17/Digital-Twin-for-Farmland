@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build image cho 5 service + Job migration (chạy từ bất kỳ đâu, build context = gốc repo).
+# Build image cho 5 service + console + Job migration (chạy từ bất kỳ đâu, build context = gốc repo).
 #   deploy/scripts/build-images.sh                          # dtf-<svc>:latest tại máy
 #   deploy/scripts/build-images.sh --k3d farm               # build rồi import vào cluster k3d "farm"
 #   deploy/scripts/build-images.sh --registry ghcr.io/<org> --tag <sha> --push
@@ -25,6 +25,7 @@ TARGETS=(
   twin-service:services/twin-service/Dockerfile
   controller:services/controller/Dockerfile
   analytics:services/analytics/Dockerfile
+  console:services/console/Dockerfile
   db-migrate:db/Dockerfile
 )
 

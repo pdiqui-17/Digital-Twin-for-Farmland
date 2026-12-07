@@ -3,6 +3,7 @@
 #   deploy/scripts/create-secrets.sh [đường-dẫn-.env]   (mặc định: .env ở gốc repo)
 # Tạo:
 #   farm/farm-secrets            : dùng chung cho farm-infra, farm-twin và Job migrate
+#   farm/console-auth            : đăng nhập console (basicAuth của Traefik)
 #   monitoring/grafana-farm-pg   : để Grafana đọc TimescaleDB
 set -euo pipefail
 
@@ -24,8 +25,11 @@ MINIO_ROOT_PASSWORD="$(get MINIO_ROOT_PASSWORD)"
 # Mật khẩu MQTT theo vai trò (tên tài khoản cố định trong values: farm-device, farm-service)
 MQTT_DEVICE_PASSWORD="$(get MQTT_DEVICE_PASSWORD)"
 MQTT_SERVICE_PASSWORD="$(get MQTT_SERVICE_PASSWORD)"
+# Đăng nhập console (cloud bắt buộc qua Ingress; local chỉ khi bật basicAuth cho host console)
+CONSOLE_USER="$(get CONSOLE_USER)";           CONSOLE_USER="${CONSOLE_USER:-admin}"
+CONSOLE_PASSWORD="$(get CONSOLE_PASSWORD)"
 
-for v in POSTGRES_PASSWORD MINIO_ROOT_PASSWORD MQTT_DEVICE_PASSWORD MQTT_SERVICE_PASSWORD; do
+for v in POSTGRES_PASSWORD MINIO_ROOT_PASSWORD MQTT_DEVICE_PASSWORD MQTT_SERVICE_PASSWORD CONSOLE_PASSWORD; do
   val="${!v}"
   if [ -z "$val" ] || [[ "$val" == CHANGE_ME* ]]; then
     echo "Hãy đặt $v trong $ENV_FILE" >&2; exit 1
@@ -55,10 +59,13 @@ kubectl create namespace "$MON_NS" --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl -n "$NS" create secret generic farm-secrets "${args[@]}" --dry-run=client -o yaml | kubectl apply -f -
 
+# Traefik đọc trực tiếp Secret kiểu basic-auth (username/password, không cần băm htpasswd)
+kubectl -n "$NS" create secret generic console-auth --type=kubernetes.io/basic-auth   --from-literal=username="$CONSOLE_USER"   --from-literal=password="$CONSOLE_PASSWORD"   --dry-run=client -o yaml | kubectl apply -f -
+
 kubectl -n "$MON_NS" create secret generic grafana-farm-pg \
   --from-literal=FARM_PG_DB="$POSTGRES_DB" \
   --from-literal=FARM_PG_USER="$POSTGRES_USER" \
   --from-literal=FARM_PG_PASSWORD="$POSTGRES_PASSWORD" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-echo "Đã tạo/cập nhật Secret $NS/farm-secrets và $MON_NS/grafana-farm-pg"
+echo "Đã tạo/cập nhật Secret $NS/farm-secrets, $NS/console-auth và $MON_NS/grafana-farm-pg"

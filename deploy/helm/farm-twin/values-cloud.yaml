@@ -30,10 +30,17 @@ ingress:
   hosts:
     - host: 20.194.24.143.sslip.io
       service: twin-service
+    # Console proxy được cả simulator/controller nên BẮT BUỘC đăng nhập (CONSOLE_PASSWORD trong .env)
+    - host: console.20.194.24.143.sslip.io
+      service: console
+      basicAuth: true
   tls:
     - secretName: farm-twin-tls
       hosts:
         - 20.194.24.143.sslip.io
+    - secretName: console-tls
+      hosts:
+        - console.20.194.24.143.sslip.io
 
 serviceMonitor:
   enabled: true

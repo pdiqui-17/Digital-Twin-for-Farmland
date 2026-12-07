@@ -24,6 +24,9 @@ ingress:
       service: simulator
     - host: analytics.localhost
       service: analytics
+    # Local không bắt đăng nhập (giống các host khác); bật basicAuth: true để thử Middleware
+    - host: console.localhost
+      service: console
 
 # Cần monitoring đã cài (deploy.sh tự tắt khi SKIP_MONITORING=1)
 serviceMonitor:
