@@ -53,6 +53,20 @@ spec:
           env:
             - name: PORT
               value: {{ $svc.port | quote }}
+            {{- if and $root.Values.mqttAuth.enabled $svc.mqttRole }}
+            {{- $role := $svc.mqttRole }}
+            {{- if not (has $role (list "device" "service")) }}
+            {{- fail (printf "services.%s.mqttRole phải là device hoặc service" $name) }}
+            {{- end }}
+            # Tài khoản MQTT theo vai trò; ghi đè MQTT_USERNAME/PASSWORD chung nếu có
+            - name: MQTT_USERNAME
+              value: {{ index $root.Values.mqttAuth (printf "%sUser" $role) | quote }}
+            - name: MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $root.Values.existingSecret }}
+                  key: {{ printf "MQTT_%s_PASSWORD" (upper $role) }}
+            {{- end }}
             {{- range $k, $v := $svc.env }}
             - name: {{ $k }}
               value: {{ $v | toString | quote }}

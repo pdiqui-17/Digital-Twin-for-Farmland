@@ -31,6 +31,13 @@ mosquitto:
   enabled: true
   image: eclipse-mosquitto:2.0.20
   storage: 256Mi
+  # Xác thực tài khoản + ACL theo topic (files/mosquitto-acl.conf).
+  # Mật khẩu lấy từ existingSecret: MQTT_DEVICE_PASSWORD, MQTT_SERVICE_PASSWORD.
+  # Tên tài khoản phải khớp mqttAuth.*User trong chart farm-twin.
+  auth:
+    enabled: true
+    deviceUser: farm-device
+    serviceUser: farm-service
   # ClusterIP: chỉ trong cluster. LoadBalancer/NodePort: cho thiết bị ngoài cluster kết nối
   serviceType: ClusterIP
   resources:

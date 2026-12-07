@@ -1,15 +1,32 @@
 {{- if .Values.mosquitto.enabled }}
 {{- $v := .Values.mosquitto }}
+{{- $auth := $v.auth }}
+{{- $acl := .Files.Get "files/mosquitto-acl.conf" | replace "{{DEVICE_USER}}" $auth.deviceUser | replace "{{SERVICE_USER}}" $auth.serviceUser }}
+{{- /* Tên ConfigMap gắn mã băm nội dung: pod phiên bản cũ không đọc nhầm cấu hình mới khi khởi động lại
+       (vd. cấu hình mới đòi file mật khẩu mà pod cũ không có initContainer tạo ra) */}}
+{{- $cfgHash := printf "%s%s%v" (.Files.Get "files/mosquitto.conf") $acl $auth | sha256sum | trunc 8 }}
+{{- $cfgName := printf "mosquitto-config-%s" $cfgHash }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: mosquitto-config
+  name: {{ $cfgName }}
   labels:
     {{- include "farm-infra.labels" . | nindent 4 }}
     app.kubernetes.io/name: mosquitto
 data:
   mosquitto.conf: |
     {{- .Files.Get "files/mosquitto.conf" | nindent 4 }}
+    {{- if $auth.enabled }}
+    allow_anonymous false
+    password_file /mosquitto/auth/passwd
+    acl_file /mosquitto/config/acl.conf
+    {{- else }}
+    allow_anonymous true
+    {{- end }}
+  {{- if $auth.enabled }}
+  acl.conf: |
+    {{- $acl | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -46,12 +63,42 @@ spec:
         {{- include "farm-infra.labels" . | nindent 8 }}
         app.kubernetes.io/name: mosquitto
       annotations:
-        checksum/config: {{ .Files.Get "files/mosquitto.conf" | sha256sum }}
+        # Đổi cấu hình/ACL/tên tài khoản thì pod tự khởi động lại.
+        # Đổi MẬT KHẨU trong Secret thì phải: kubectl -n farm rollout restart statefulset/mosquitto
+        checksum/config: {{ $cfgHash }}
     spec:
       # Tắt biến <SERVICE>_PORT=tcp://... tự sinh: trùng tên ANALYTICS_PORT, CONTROLLER_PORT, KAFKA_*...
       enableServiceLinks: false
       securityContext:
         fsGroup: 1883
+      {{- if $auth.enabled }}
+      initContainers:
+        # Băm mật khẩu từ Secret ra file passwd (mosquitto_passwd), không lưu mật khẩu rõ trên đĩa
+        - name: make-passwd
+          image: {{ $v.image }}
+          command:
+            - sh
+            - -ec
+            - |
+              mosquitto_passwd -c -b /mosquitto/auth/passwd "$DEVICE_USER" "$DEVICE_PASSWORD"
+              mosquitto_passwd -b /mosquitto/auth/passwd "$SERVICE_USER" "$SERVICE_PASSWORD"
+              chown mosquitto:mosquitto /mosquitto/auth/passwd
+              chmod 0700 /mosquitto/auth/passwd
+          env:
+            - name: DEVICE_USER
+              value: {{ $auth.deviceUser | quote }}
+            - name: SERVICE_USER
+              value: {{ $auth.serviceUser | quote }}
+            - name: DEVICE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.existingSecret }}, key: MQTT_DEVICE_PASSWORD }
+            - name: SERVICE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.existingSecret }}, key: MQTT_SERVICE_PASSWORD }
+          volumeMounts:
+            - name: auth
+              mountPath: /mosquitto/auth
+      {{- end }}
       containers:
         - name: mosquitto
           image: {{ $v.image }}
@@ -74,12 +121,26 @@ spec:
               mountPath: /mosquitto/config/mosquitto.conf
               subPath: mosquitto.conf
               readOnly: true
+            {{- if $auth.enabled }}
+            - name: config
+              mountPath: /mosquitto/config/acl.conf
+              subPath: acl.conf
+              readOnly: true
+            - name: auth
+              mountPath: /mosquitto/auth
+            {{- end }}
             - name: data
               mountPath: /mosquitto/data
       volumes:
         - name: config
           configMap:
-            name: mosquitto-config
+            name: {{ $cfgName }}
+        {{- if $auth.enabled }}
+        - name: auth
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        {{- end }}
   volumeClaimTemplates:
     - metadata:
         name: data

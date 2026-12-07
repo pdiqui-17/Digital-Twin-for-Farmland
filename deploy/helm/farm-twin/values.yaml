@@ -30,11 +30,20 @@ config:
   ANALYTICS_URL: http://analytics:3012
   # KHÔNG thêm ANALYTICS_MODEL_FILE rỗng: ghi đè /data/analytics-model.json của image (docs/api.md mục 4)
 
+# Tài khoản MQTT theo vai trò (khớp mosquitto.auth trong chart farm-infra).
+# Mật khẩu lấy từ existingSecret: MQTT_DEVICE_PASSWORD, MQTT_SERVICE_PASSWORD.
+# Mỗi service chọn vai trò bằng `mqttRole: device | service`; bỏ trống = service không dùng MQTT.
+mqttAuth:
+  enabled: true
+  deviceUser: farm-device
+  serviceUser: farm-service
+
 # Từng service. Khóa của map = tên Deployment/Service, image = <registry>/dtf-<khóa>.
 services:
   simulator:
     enabled: true
     port: 3001
+    mqttRole: device
     # Giữ trạng thái vật lý của nông trại trong bộ nhớ: chỉ 1 replica
     replicas: 1
     strategy: Recreate
@@ -50,6 +59,7 @@ services:
   processor:
     enabled: true
     port: 3002
+    mqttRole: service
     replicas: 1
     env:
       PROCESSOR_CONSUMER_GROUP: processor-telemetry-group
@@ -69,6 +79,7 @@ services:
   twin-service:
     enabled: true
     port: 3010
+    mqttRole: service
     replicas: 1
     env:
       TWIN_STORE: pg
@@ -87,6 +98,7 @@ services:
   controller:
     enabled: true
     port: 3011
+    mqttRole: service
     # ĐÚNG 1 replica, Recreate: hai controller chạy cùng lúc sẽ gửi lệnh van trùng nhau
     replicas: 1
     strategy: Recreate
