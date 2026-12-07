@@ -1,10 +1,13 @@
 {{- if .Values.mosquitto.enabled }}
 {{- $v := .Values.mosquitto }}
 {{- $auth := $v.auth }}
+{{- $tls := $v.tls }}
+{{- $plain := or (not $tls.enabled) $tls.plainListener }}
+{{- $probePort := ternary "mqtts" "mqtt" (eq $tls.enabled true) }}
 {{- $acl := .Files.Get "files/mosquitto-acl.conf" | replace "{{DEVICE_USER}}" $auth.deviceUser | replace "{{SERVICE_USER}}" $auth.serviceUser }}
 {{- /* Tên ConfigMap gắn mã băm nội dung: pod phiên bản cũ không đọc nhầm cấu hình mới khi khởi động lại
        (vd. cấu hình mới đòi file mật khẩu mà pod cũ không có initContainer tạo ra) */}}
-{{- $cfgHash := printf "%s%s%v" (.Files.Get "files/mosquitto.conf") $acl $auth | sha256sum | trunc 8 }}
+{{- $cfgHash := printf "%s%s%v%v" (.Files.Get "files/mosquitto.conf") $acl $auth $tls | sha256sum | trunc 8 }}
 {{- $cfgName := printf "mosquitto-config-%s" $cfgHash }}
 apiVersion: v1
 kind: ConfigMap
@@ -16,6 +19,17 @@ metadata:
 data:
   mosquitto.conf: |
     {{- .Files.Get "files/mosquitto.conf" | nindent 4 }}
+    {{- if $plain }}
+    listener 1883 0.0.0.0
+    {{- end }}
+    {{- if $tls.enabled }}
+    # TLS 1 chiều: client xác minh broker bằng CA; tls_version là phiên bản TỐI THIỂU
+    listener 8883 0.0.0.0
+    cafile /mosquitto/certs/ca.crt
+    certfile /mosquitto/certs/tls.crt
+    keyfile /mosquitto/certs/tls.key
+    tls_version tlsv1.2
+    {{- end }}
     {{- if $auth.enabled }}
     allow_anonymous false
     password_file /mosquitto/auth/passwd
@@ -40,9 +54,16 @@ spec:
   selector:
     app.kubernetes.io/name: mosquitto
   ports:
+    {{- if $plain }}
     - name: mqtt
       port: 1883
       targetPort: mqtt
+    {{- end }}
+    {{- if $tls.enabled }}
+    - name: mqtts
+      port: 8883
+      targetPort: mqtts
+    {{- end }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -103,15 +124,21 @@ spec:
         - name: mosquitto
           image: {{ $v.image }}
           ports:
+            {{- if $plain }}
             - name: mqtt
               containerPort: 1883
+            {{- end }}
+            {{- if $tls.enabled }}
+            - name: mqtts
+              containerPort: 8883
+            {{- end }}
           readinessProbe:
             tcpSocket:
-              port: mqtt
+              port: {{ $probePort }}
             periodSeconds: 10
           livenessProbe:
             tcpSocket:
-              port: mqtt
+              port: {{ $probePort }}
             initialDelaySeconds: 15
             periodSeconds: 20
           resources:
@@ -129,6 +156,11 @@ spec:
             - name: auth
               mountPath: /mosquitto/auth
             {{- end }}
+            {{- if $tls.enabled }}
+            - name: certs
+              mountPath: /mosquitto/certs
+              readOnly: true
+            {{- end }}
             - name: data
               mountPath: /mosquitto/data
       volumes:
@@ -140,6 +172,14 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi
+        {{- end }}
+        {{- if $tls.enabled }}
+        # Secret do cert-manager tạo (templates/mosquitto-tls.yaml). 0440 + fsGroup 1883:
+        # chỉ user/nhóm mosquitto đọc được khóa riêng
+        - name: certs
+          secret:
+            secretName: {{ $tls.secretName }}
+            defaultMode: 0440
         {{- end }}
   volumeClaimTemplates:
     - metadata:

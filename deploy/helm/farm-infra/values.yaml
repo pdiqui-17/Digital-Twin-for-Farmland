@@ -38,6 +38,18 @@ mosquitto:
     enabled: true
     deviceUser: farm-device
     serviceUser: farm-service
+  # TLS 1 chiều (client kiểm tra broker, kênh được mã hóa). Cần cert-manager (deploy.sh tự cài).
+  # Chart tạo CA nội bộ tự ký + chứng chỉ server cho tên `mosquitto` vào Secret `secretName`;
+  # chart farm-twin mount khóa ca.crt của Secret này để các service tin broker (mqttTls trong farm-twin).
+  tls:
+    enabled: true
+    # false: tắt listener 1883 không mã hóa, chỉ còn 8883. true: giữ cả hai (lúc chuyển đổi dần)
+    plainListener: false
+    secretName: mosquitto-tls
+    # cert-manager tự gia hạn trước renewBefore; Mosquitto chỉ nạp chứng chỉ lúc khởi động nên
+    # sau khi gia hạn: kubectl -n farm rollout restart statefulset/mosquitto
+    duration: 8760h
+    renewBefore: 720h
   # ClusterIP: chỉ trong cluster. LoadBalancer/NodePort: cho thiết bị ngoài cluster kết nối
   serviceType: ClusterIP
   resources:

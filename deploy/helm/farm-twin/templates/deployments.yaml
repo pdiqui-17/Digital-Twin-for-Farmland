@@ -1,6 +1,8 @@
 {{- $root := . }}
 {{- range $name, $svc := .Values.services }}
 {{- if $svc.enabled }}
+{{- $mqttTls := and $root.Values.mqttTls.enabled $svc.mqttRole }}
+{{- $persist := and $svc.persistence $svc.persistence.enabled }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -53,11 +55,19 @@ spec:
           env:
             - name: PORT
               value: {{ $svc.port | quote }}
-            {{- if and $root.Values.mqttAuth.enabled $svc.mqttRole }}
+            {{- if $svc.mqttRole }}
             {{- $role := $svc.mqttRole }}
             {{- if not (has $role (list "device" "service")) }}
             {{- fail (printf "services.%s.mqttRole phải là device hoặc service" $name) }}
             {{- end }}
+            {{- if $mqttTls }}
+            # MQTT qua TLS: ghi đè URL trong ConfigMap, Node.js tin CA nội bộ của broker
+            - name: MQTT_BROKER_URL
+              value: {{ $root.Values.mqttTls.brokerUrl | quote }}
+            - name: NODE_EXTRA_CA_CERTS
+              value: /etc/mqtt-ca/ca.crt
+            {{- end }}
+            {{- if $root.Values.mqttAuth.enabled }}
             # Tài khoản MQTT theo vai trò; ghi đè MQTT_USERNAME/PASSWORD chung nếu có
             - name: MQTT_USERNAME
               value: {{ index $root.Values.mqttAuth (printf "%sUser" $role) | quote }}
@@ -66,6 +76,7 @@ spec:
                 secretKeyRef:
                   name: {{ $root.Values.existingSecret }}
                   key: {{ printf "MQTT_%s_PASSWORD" (upper $role) }}
+            {{- end }}
             {{- end }}
             {{- range $k, $v := $svc.env }}
             - name: {{ $k }}
@@ -87,16 +98,34 @@ spec:
             {{- toYaml $svc.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
-          {{- if and $svc.persistence $svc.persistence.enabled }}
+          {{- if or $persist $mqttTls }}
           volumeMounts:
+            {{- if $persist }}
             - name: data
               mountPath: {{ $svc.persistence.mountPath }}
+            {{- end }}
+            {{- if $mqttTls }}
+            - name: mqtt-ca
+              mountPath: /etc/mqtt-ca
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if and $svc.persistence $svc.persistence.enabled }}
+      {{- if or $persist $mqttTls }}
       volumes:
+        {{- if $persist }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ $name }}-data
+        {{- end }}
+        {{- if $mqttTls }}
+        # Chỉ chiếu khóa ca.crt (chứng chỉ CA công khai), không đưa tls.key của broker vào pod
+        - name: mqtt-ca
+          secret:
+            secretName: {{ $root.Values.mqttTls.caSecret }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
       {{- end }}
 {{- end }}
 {{- end }}

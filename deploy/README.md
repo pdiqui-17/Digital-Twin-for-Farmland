@@ -60,12 +60,8 @@ Cấu hình tối thiểu 4 vCPU / 8 GB RAM, Ubuntu 22.04/24.04. Mở cổng 22,
    `kubectl -n farm create secret docker-registry ghcr --docker-server=ghcr.io --docker-username=<user> --docker-password=<PAT read:packages>`
    và bật `image.pullSecrets`.
 3. Sửa `<domain>` trong `values-cloud.yaml` (chưa có tên miền: `twin.<ip-public>.sslip.io`).
-4. TLS (một lần):
-   ```bash
-   helm repo add jetstack https://charts.jetstack.io
-   helm upgrade --install cert-manager jetstack/cert-manager -n cert-manager --create-namespace --set crds.enabled=true
-   # Tạo ClusterIssuer letsencrypt-prod (ACME HTTP-01, ingress class traefik)
-   ```
+4. HTTPS cho Ingress (một lần): `deploy.sh` tự cài cert-manager nếu cluster chưa có; sau đó
+   `kubectl apply -f deploy/helm/cluster-issuer.yaml` để tạo ClusterIssuer `letsencrypt-prod`.
 5. Deploy: `deploy/scripts/deploy.sh cloud <sha>`, hoặc chạy workflow **Deploy** trên GitHub
    (cần secret `KUBECONFIG_B64`, `DOTENV`).
 
@@ -81,6 +77,49 @@ Cấu hình tối thiểu 4 vCPU / 8 GB RAM, Ubuntu 22.04/24.04. Mở cổng 22,
 - **analytics** lưu hệ số calibrate trên PVC `analytics-data` (giữ lại cả khi `helm uninstall`).
 - Tốc độ mô phỏng (`SIMULATOR_TICK_INTERVAL_MS`, `SIMULATOR_PHYSICS_MINUTES_PER_TICK`) nằm trong ConfigMap
   chung nên simulator, twin, controller luôn khớp nhau.
-- Mosquitto đang `allow_anonymous true` (`helm/farm-infra/files/mosquitto.conf`); TLS + xác thực thiết bị là việc tuần 5.
+- **Mosquitto** chỉ nghe `8883` (TLS), bắt buộc đăng nhập và ACL theo vai trò: xem mục *Bảo mật MQTT* bên dưới.
 - Xóa sạch: `helm -n farm uninstall farm-twin farm-infra && kubectl delete ns farm` (PVC của StatefulSet
   không tự xóa theo helm uninstall; xóa namespace thì mất).
+
+## Bảo mật MQTT
+
+| Lớp | Cấu hình | Nằm ở |
+|---|---|---|
+| Mã hóa kênh (TLS 1 chiều) | Mosquitto chỉ nghe `8883`, TLS >= 1.2; cổng `1883` tắt | `farm-infra` values `mosquitto.tls` |
+| Chứng chỉ | cert-manager: Issuer tự ký -> CA `farm-mqtt-ca` -> chứng chỉ server `mosquitto-tls` (tên `mosquitto`, `mosquitto.farm.svc`...) | `farm-infra/templates/mosquitto-tls.yaml` |
+| Client tin broker | Service có `mqttRole` nhận `MQTT_BROKER_URL=mqtts://mosquitto:8883` và `NODE_EXTRA_CA_CERTS` trỏ tới `ca.crt` (chỉ mount khóa này, không mount khóa riêng của broker) | `farm-twin` values `mqttTls` |
+| Xác thực | `allow_anonymous false`, 2 tài khoản `farm-device`, `farm-service`, mật khẩu từ Secret | `mosquitto.auth`, `mqttAuth` |
+| Phân quyền | ACL theo topic: thiết bị không gửi được lệnh van, không đọc được số đo | `farm-infra/files/mosquitto-acl.conf` |
+
+Hai chart phải bật/tắt TLS cùng nhau (`mosquitto.tls.enabled` và `mqttTls.enabled`).
+Bản docker-compose dev (`deploy/mosquitto/mosquitto.conf`) vẫn chạy 1883 không xác thực để phát triển.
+
+Gia hạn: cert-manager tự gia hạn chứng chỉ server trước `renewBefore` (mặc định 30 ngày trước khi hết hạn 1 năm),
+nhưng Mosquitto chỉ nạp chứng chỉ lúc khởi động: sau khi gia hạn chạy `kubectl -n farm rollout restart statefulset/mosquitto`.
+
+### Kiểm thử
+
+```bash
+export MSYS_NO_PATHCONV=1      # Git Bash trên Windows: không đổi /tmp/... thành đường dẫn Windows
+kubectl -n farm get certificate                       # farm-mqtt-ca, mosquitto-tls: READY True
+
+# Pod thử có sẵn mosquitto_sub, chép CA vào
+kubectl -n farm run mqtt-test --image=eclipse-mosquitto:2.0.20 --restart=Never --command -- sleep 3600
+kubectl -n farm wait --for=condition=Ready pod/mqtt-test
+kubectl -n farm get secret mosquitto-tls -o jsonpath='{.data.ca\.crt}' | base64 -d   | kubectl -n farm exec -i mqtt-test -- sh -c 'cat > /tmp/ca.crt'
+
+T=farm/farm-01/zone/zone-A/actuator/valve/cmd
+sub() { kubectl -n farm exec mqtt-test -- mosquitto_sub -h mosquitto -t "$T" -C 1 -W 5 "$@"; }
+sub -p 1883                                            # Connection refused        (không còn cổng thường)
+sub -p 8883 --capath /etc/ssl/certs                    # Protocol error            (broker log: unknown ca)
+sub -p 8883 --cafile /tmp/ca.crt                       # not authorised            (TLS ok, thiếu tài khoản)
+sub -p 8883 --cafile /tmp/ca.crt -u farm-device -P sai # not authorised
+sub -p 8883 --cafile /tmp/ca.crt -u farm-device -P "<MQTT_DEVICE_PASSWORD>" -d   # CONNACK (0), SUBACK: hợp lệ
+
+kubectl -n farm logs mosquitto-0 -c mosquitto | grep -E "8883|unknown ca|not authorised" | tail
+kubectl -n farm logs deploy/simulator | grep -m1 "Connected to MQTT"   # brokerUrl mqtts://mosquitto:8883
+kubectl -n farm delete pod mqtt-test
+```
+
+Dòng `Client connection from 10.42.x.1 failed: ... unexpected eof` lặp lại mỗi 10-20 giây là probe TCP của kubelet
+(mở rồi đóng kết nối không bắt tay TLS), không phải lỗi.
