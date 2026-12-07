@@ -46,6 +46,7 @@ jobs:
           - { name: twin-service, dockerfile: services/twin-service/Dockerfile }
           - { name: controller, dockerfile: services/controller/Dockerfile }
           - { name: analytics, dockerfile: services/analytics/Dockerfile }
+          - { name: console, dockerfile: services/console/Dockerfile }
           - { name: db-migrate, dockerfile: db/Dockerfile }
     steps:
       - uses: actions/checkout@v4

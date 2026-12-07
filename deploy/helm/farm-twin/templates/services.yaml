@@ -9,6 +9,10 @@ metadata:
   labels:
     {{- include "farm-twin.labels" $root | nindent 4 }}
     app.kubernetes.io/name: {{ $name }}
+    {{- if not $svc.static }}
+    # ServiceMonitor chỉ chọn Service có /metrics (console nginx thì không)
+    farm-twin/metrics: "true"
+    {{- end }}
 spec:
   selector:
     app.kubernetes.io/name: {{ $name }}

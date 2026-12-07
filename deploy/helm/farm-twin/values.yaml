@@ -127,6 +127,17 @@ services:
       requests: { cpu: 50m, memory: 96Mi }
       limits: { memory: 256Mi }
 
+  # Trang console (nginx phục vụ file tĩnh + proxy /api/<svc> tới các service ở trên).
+  # static: không nhận ConfigMap/Secret, không có /metrics (ServiceMonitor bỏ qua).
+  console:
+    enabled: true
+    port: 8080
+    static: true
+    replicas: 1
+    resources:
+      requests: { cpu: 10m, memory: 16Mi }
+      limits: { memory: 64Mi }
+
 # Job chạy db/migrate.ts setup (migration + seed, idempotent) trước mỗi lần install/upgrade.
 migrate:
   enabled: true
@@ -139,11 +150,18 @@ ingress:
   enabled: false
   className: traefik
   annotations: {}
-  # Mỗi phần tử: host + service (khóa trong `services`) + path
+  # Mỗi phần tử: host + service (khóa trong `services`) + path, basicAuth: true để bắt đăng nhập
   hosts: []
   #  - host: twin.example.com
   #    service: twin-service
   #    path: /
+  #  - host: console.example.com
+  #    service: console
+  #    basicAuth: true
+  # Dùng cho host có basicAuth: true (Middleware Traefik). Secret do create-secrets.sh tạo từ CONSOLE_USER/PASSWORD
+  basicAuth:
+    secretName: console-auth
+    realm: Farm Digital Twin
   tls: []
   #  - secretName: farm-tls
   #    hosts: [twin.example.com]

@@ -5,7 +5,7 @@ deploy/
 ├── docker-compose.dev.yml          # hạ tầng chạy local không cần K8s (npm run infra:up)
 ├── helm/
 │   ├── farm-infra/                 # TimescaleDB, Kafka (KRaft), Mosquitto, MinIO: StatefulSet + PVC
-│   └── farm-twin/                  # 5 service + Job migrate + ConfigMap/Ingress/HPA/ServiceMonitor
+│   └── farm-twin/                  # 5 service + console + Job migrate + ConfigMap/Ingress/HPA/ServiceMonitor
 │       ├── values.yaml             # mặc định chung
 │       ├── values-local.yaml       # k3d trên máy cá nhân
 │       └── values-cloud.yaml       # k3s trên VM cloud
@@ -13,7 +13,7 @@ deploy/
 │   └── kube-prometheus-stack-values.yaml
 └── scripts/
     ├── k3d-up.sh                   # tạo cluster local
-    ├── build-images.sh             # build 6 image (5 service + db-migrate)
+    ├── build-images.sh             # build 7 image (5 service + console + db-migrate)
     ├── create-secrets.sh           # Secret từ .env (mật khẩu không vào Git)
     └── deploy.sh                   # dựng toàn bộ bằng 1 lệnh
 ```
@@ -21,13 +21,14 @@ deploy/
 Namespace: `farm` (hạ tầng + ứng dụng), `monitoring` (Prometheus, Grafana).
 
 Tên Service trong cluster: `timescaledb:5432`, `kafka:9092`, `mosquitto:1883`, `minio:9000`,
-`simulator:3001`, `processor:3002`, `twin-service:3010`, `controller:3011`, `analytics:3012`.
+`simulator:3001`, `processor:3002`, `twin-service:3010`, `controller:3011`, `analytics:3012`, `console:8080`.
 
 ## Yêu cầu
 
 - `kubectl`, `helm` 3, Docker. Local thêm `k3d`.
 - Windows: chạy script trong Git Bash.
-- File `.env` ở gốc repo (chép từ `.env.example`, đặt `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD` >= 8 ký tự).
+- File `.env` ở gốc repo (chép từ `.env.example`, đặt `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD` >= 8 ký tự,
+  `MQTT_DEVICE_PASSWORD`, `MQTT_SERVICE_PASSWORD`, `CONSOLE_PASSWORD`).
   Chỉ các biến mật khẩu/định danh được đọc vào Secret; cấu hình còn lại nằm trong `values*.yaml`.
 
 ## Chạy trên máy (k3d)
@@ -39,6 +40,7 @@ deploy/scripts/build-images.sh --k3d farm     # build + import image, không c�
 deploy/scripts/deploy.sh local                # SKIP_MONITORING=1 nếu máy ít RAM
 ```
 
+- Console: http://console.localhost:8080/ (local không bắt đăng nhập)
 - Twin API: http://twin.localhost:8080/zones
 - Simulator: `curl -X POST http://sim.localhost:8080/simulation/scenario -H 'Content-Type: application/json' -d '{"droughtMode":true}'`
 - Grafana: `kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80`, user `admin`,
@@ -68,6 +70,26 @@ Cấu hình tối thiểu 4 vCPU / 8 GB RAM, Ubuntu 22.04/24.04. Mở cổng 22,
    ```
 5. Deploy: `deploy/scripts/deploy.sh cloud <sha>`, hoặc chạy workflow **Deploy** trên GitHub
    (cần secret `KUBECONFIG_B64`, `DOTENV`).
+
+## Console
+
+Trang `services/console` (Vite + React) được build thành file tĩnh và phục vụ bằng nginx (`services/console/Dockerfile`,
+`services/console/nginx/nginx.conf`). Trình duyệt chỉ nói chuyện với một origin; nginx chuyển tiếp và bỏ tiền tố:
+
+| Trang gọi | nginx chuyển tới |
+|---|---|
+| `/api/twin/*` (kể cả SSE `/stream`) | `twin-service:3010/*` |
+| `/api/sim/*` | `simulator:3001/*` |
+| `/api/analytics/*` | `analytics:3012/*` |
+| `/api/controller/*` | `controller:3011/*` |
+
+- Helm: `services.console` (`static: true`: không nhận ConfigMap/Secret, không có `/metrics`). Ingress host
+  `console.localhost` (local) và `console.<ip>.sslip.io` (cloud).
+- Cloud bắt buộc đăng nhập vì console điều khiển được simulator/controller: host có `basicAuth: true` được tách sang
+  Ingress `farm-twin-auth` gắn Middleware Traefik `farm-twin-basic-auth`, đọc Secret `console-auth`
+  (`CONSOLE_USER`/`CONSOLE_PASSWORD` trong `.env`, tạo bởi `create-secrets.sh`).
+- Thử đăng nhập trên local: thêm `basicAuth: true` vào host `console.localhost` trong `values-local.yaml`.
+- Phát triển giao diện không cần build image: `npm run dev -w @digital-twin/console` (Vite proxy tới Ingress k3d, `K3D_PORT=8088` nếu cluster dùng cổng đó).
 
 ## Ghi chú vận hành
 

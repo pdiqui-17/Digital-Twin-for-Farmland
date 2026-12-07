@@ -23,12 +23,14 @@ spec:
       labels:
         {{- include "farm-twin.labels" $root | nindent 8 }}
         app.kubernetes.io/name: {{ $name }}
+      {{- if not $svc.static }}
       annotations:
         # Đổi ConfigMap thì pod tự khởi động lại
         checksum/config: {{ toJson $root.Values.config | sha256sum }}
         prometheus.io/scrape: "true"
         prometheus.io/port: {{ $svc.port | quote }}
         prometheus.io/path: /metrics
+      {{- end }}
     spec:
       # Tắt biến <SERVICE>_PORT=tcp://... tự sinh: trùng tên ANALYTICS_PORT, CONTROLLER_PORT, KAFKA_*...
       enableServiceLinks: false
@@ -45,6 +47,8 @@ spec:
           ports:
             - name: http
               containerPort: {{ $svc.port }}
+          {{- if not $svc.static }}
+          # static: true (console nginx) không cần ConfigMap/Secret/MQTT, cũng không có /metrics
           envFrom:
             - configMapRef:
                 name: {{ include "farm-twin.configName" $root }}
@@ -71,6 +75,7 @@ spec:
             - name: {{ $k }}
               value: {{ $v | toString | quote }}
             {{- end }}
+          {{- end }}
           startupProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 5

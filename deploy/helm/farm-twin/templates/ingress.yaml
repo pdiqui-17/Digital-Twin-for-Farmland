@@ -1,25 +1,54 @@
 {{- if .Values.ingress.enabled }}
 {{- $root := . }}
+{{- /*
+Chia host thành 2 nhóm vì annotation middleware của Traefik áp cho cả object Ingress:
+  - không basicAuth -> Ingress <release>        (giữ tên cũ để không tạo lại chứng chỉ)
+  - basicAuth: true -> Ingress <release>-auth   (qua Middleware <release>-basic-auth)
+*/}}
+{{- $plain := list }}
+{{- $auth := list }}
+{{- range .Values.ingress.hosts }}
+{{- if .basicAuth }}{{ $auth = append $auth . }}{{ else }}{{ $plain = append $plain . }}{{ end }}
+{{- end }}
+{{- $mw := printf "%s-basic-auth" .Release.Name }}
+{{- range $group := list (dict "name" .Release.Name "hosts" $plain "auth" false) (dict "name" (printf "%s-auth" .Release.Name) "hosts" $auth "auth" true) }}
+{{- if $group.hosts }}
+{{- $names := list }}
+{{- range $group.hosts }}{{ $names = append $names .host }}{{ end }}
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ .Release.Name }}
+  name: {{ $group.name }}
   labels:
-    {{- include "farm-twin.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
+    {{- include "farm-twin.labels" $root | nindent 4 }}
+  {{- if or $root.Values.ingress.annotations $group.auth }}
   annotations:
+    {{- with $root.Values.ingress.annotations }}
     {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if $group.auth }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ printf "%s-%s@kubernetescrd" $root.Release.Namespace $mw }}
+    {{- end }}
   {{- end }}
 spec:
-  {{- if .Values.ingress.className }}
-  ingressClassName: {{ .Values.ingress.className }}
+  {{- if $root.Values.ingress.className }}
+  ingressClassName: {{ $root.Values.ingress.className }}
   {{- end }}
-  {{- with .Values.ingress.tls }}
+  {{- /* Chỉ lấy mục tls có host thuộc nhóm này */}}
+  {{- $tls := list }}
+  {{- range $root.Values.ingress.tls }}
+  {{- $t := . }}
+  {{- $hit := false }}
+  {{- range $t.hosts }}{{ if has . $names }}{{ $hit = true }}{{ end }}{{ end }}
+  {{- if $hit }}{{ $tls = append $tls $t }}{{ end }}
+  {{- end }}
+  {{- with $tls }}
   tls:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    {{- range .Values.ingress.hosts }}
+    {{- range $group.hosts }}
     {{- $svc := index $root.Values.services .service }}
     - host: {{ .host | quote }}
       http:
@@ -32,4 +61,24 @@ spec:
                 port:
                   number: {{ $svc.port }}
     {{- end }}
+{{- end }}
+{{- end }}
+{{- if $auth }}
+---
+# Đăng nhập HTTP Basic trước khi tới console. Secret kiểu kubernetes.io/basic-auth (username, password)
+# do deploy/scripts/create-secrets.sh tạo từ CONSOLE_USER / CONSOLE_PASSWORD trong .env.
+# Trình duyệt tự gửi lại thông tin đăng nhập cho mọi request cùng origin, kể cả SSE.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $mw }}
+  labels:
+    {{- include "farm-twin.labels" . | nindent 4 }}
+spec:
+  basicAuth:
+    secret: {{ .Values.ingress.basicAuth.secretName }}
+    realm: {{ .Values.ingress.basicAuth.realm | quote }}
+    # Không chuyển header Authorization xuống service
+    removeHeader: true
+{{- end }}
 {{- end }}
