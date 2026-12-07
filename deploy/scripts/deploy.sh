@@ -45,8 +45,11 @@ if [ "$MONITORING" = 1 ]; then
   echo ">> 2/4 Prometheus + Grafana"
   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
   helm repo update prometheus-community >/dev/null
+  mon_args=(-f "$ROOT/deploy/monitoring/kube-prometheus-stack-values.yaml")
+  mon_env_values="$ROOT/deploy/monitoring/kube-prometheus-stack-values-$ENVIRONMENT.yaml"
+  [ -f "$mon_env_values" ] && mon_args+=(-f "$mon_env_values")
   helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
-    -n "$MON_NS" -f "$ROOT/deploy/monitoring/kube-prometheus-stack-values.yaml" --wait --timeout 10m
+    -n "$MON_NS" "${mon_args[@]}" --wait --timeout 10m
 
   # Dashboard nghiệp vụ: thay biến ${DS_POSTGRES} của file export bằng uid datasource cố định
   sed 's/\${DS_POSTGRES}/farm-timescaledb/g' "$ROOT/monitoring/grafana/farm-twin.json" > "${TMPDIR:-/tmp}/farm-twin.json"
