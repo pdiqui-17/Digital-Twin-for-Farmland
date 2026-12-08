@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { createLogger, SENSOR_SPECS, SensorTelemetryMessageSchema } from '@digital-twin/shared';
 import { FarmEngine } from '../domain/farmEngine';
 import { SensorGenerator } from '../domain/sensorGenerator';
-import { WeatherProvider } from '../domain/weatherProvider';
+import { WeatherProvider, isFieldDaytime } from '../domain/weatherProvider';
+import express from 'express';
+import type { AddressInfo } from 'node:net';
+import { createSimulationRouter } from '../routes/simulationRoutes';
+import type { SimulatorMqttBridge } from '../mqttBridge';
 
 const silentLogger = createLogger('simulator-test', 'error');
 
@@ -122,5 +126,40 @@ test('SensorGenerator scales cleanly to 500+ virtual sensors with valid schemas'
   for (const msg of batch.publishedMessages) {
     const parsed = SensorTelemetryMessageSchema.safeParse(msg);
     assert.equal(parsed.success, true);
+  }
+});
+
+test('isFieldDaytime: 6h đến hết 18h giờ Việt Nam là ban ngày', () => {
+  // Giờ VN = UTC + 7
+  assert.equal(isFieldDaytime(new Date('2026-12-08T22:59:00Z')), false); // 05:59
+  assert.equal(isFieldDaytime(new Date('2026-12-08T23:00:00Z')), true); // 06:00
+  assert.equal(isFieldDaytime(new Date('2026-12-09T11:59:00Z')), true); // 18:59
+  assert.equal(isFieldDaytime(new Date('2026-12-09T12:00:00Z')), false); // 19:00
+});
+
+test('GET /simulation/state trả giờ ruộng (virtualClock, isDaytime) cùng các trường cũ', async () => {
+  const engine = new FarmEngine('farm-01', 4, false);
+  const generator = new SensorGenerator('farm-01', engine.getZones(), 0, 0, 0);
+  const app = express();
+  app.use(
+    createSimulationRouter({
+      farmId: 'farm-01',
+      farmEngine: engine,
+      sensorGenerator: generator,
+      mqttBridge: { isConnected: () => true } as unknown as SimulatorMqttBridge,
+      getLatestWeather: () => null,
+      getVirtualClockMs: () => Date.parse('2026-12-09T00:35:00Z'), // 07:35 giờ VN
+    }),
+  );
+  const server = app.listen(0);
+  try {
+    const { port } = server.address() as AddressInfo;
+    const body = (await (await fetch(`http://127.0.0.1:${port}/simulation/state`)).json()) as Record<string, unknown>;
+    assert.equal(body.virtualClock, '2026-12-09T00:35:00.000Z');
+    assert.equal(body.isDaytime, true);
+    assert.equal(body.farmId, 'farm-01');
+    assert.equal((body.zones as unknown[]).length, 4);
+  } finally {
+    server.close();
   }
 });

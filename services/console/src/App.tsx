@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { DataProvider, useData } from "./data";
 import { Chip } from "./components/ui";
+import { fieldClockLabel } from "./lib/format";
 import { Overview } from "./pages/Overview";
 import { Demo } from "./pages/Demo";
 import { Irrigation } from "./pages/Irrigation";
@@ -57,6 +58,7 @@ function Shell() {
         <div className="side-foot">
           <div><i className={`dot ${sse === "open" ? "ok" : sse === "connecting" ? "warn" : "crit"}`} />Realtime: {sse === "open" ? "đã kết nối" : sse === "connecting" ? "đang kết nối…" : "mất kết nối"}</div>
           <div><i className={`dot ${sim ? (sim.mqttConnected ? "ok" : "crit") : "muted"}`} />Simulator: {sim ? (sim.droughtMode ? "hạn hán" : "bình thường") : "—"}</div>
+          {sim?.virtualClock && <div><i className={`dot ${sim.isDaytime ? "warn" : "muted"}`} />Giờ ruộng: {fieldClockLabel(sim.virtualClock)} · {sim.isDaytime ? "ngày" : "đêm"}</div>}
           <div className="muted">{new Date(now).toLocaleTimeString("vi-VN", { hour12: false })}</div>
         </div>
       </aside>

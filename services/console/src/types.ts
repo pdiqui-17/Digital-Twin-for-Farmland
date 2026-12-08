@@ -26,6 +26,10 @@ export type FaultMode = "none" | "dropout" | "stuck" | "out_of_range" | "drift";
 
 export interface SimState {
   farmId: string;
+  /** Giờ ruộng (đồng hồ ảo, ISO UTC); vắng với simulator bản cũ */
+  virtualClock?: string;
+  /** Giờ ruộng là ban ngày (6h–18h giờ VN), do simulator tính */
+  isDaytime?: boolean;
   droughtMode: boolean;
   mqttConnected: boolean;
   totalSensors: number;
