@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { FarmEngine } from '../domain/farmEngine';
 import { SensorFaultMode, SensorGenerator } from '../domain/sensorGenerator';
 import { SimulatorMqttBridge } from '../mqttBridge';
-import { AmbientWeather } from '../domain/weatherProvider';
+import { AmbientWeather, isFieldDaytime } from '../domain/weatherProvider';
 
 const ScenarioUpdateSchema = z.object({
   droughtMode: z.boolean().optional(),
@@ -28,22 +28,27 @@ export interface SimulationRouterDeps {
   sensorGenerator: SensorGenerator;
   mqttBridge: SimulatorMqttBridge;
   getLatestWeather: () => AmbientWeather | null;
+  /** Đồng hồ ảo (giờ ruộng, ms) mà thời tiết đang dùng */
+  getVirtualClockMs: () => number;
 }
 
 /**
  * REST API phục vụ quan sát trạng thái "thế giới thực" và kích hoạt kịch bản trực tiếp khi Demo:
- * - GET  /simulation/state    : Xem thời tiết, độ ẩm thực từng zone, van tưới, lỗi đang tiêm
+ * - GET  /simulation/state    : Xem giờ ruộng (virtualClock, isDaytime), thời tiết, độ ẩm thực từng zone, van tưới, lỗi đang tiêm
  * - POST /simulation/scenario : Bật/tắt kịch bản hạn hán hoặc đổi tỷ lệ lỗi ngẫu nhiên
  * - POST /simulation/faults   : Tiêm lỗi (stuck, out_of_range, dropout, drift) cho 1 cảm biến hoặc xóa toàn bộ lỗi
  * - POST /simulation/valve    : Đóng/mở nhanh van tưới khi test thủ công
  */
 export function createSimulationRouter(deps: SimulationRouterDeps): Router {
-  const { farmId, farmEngine, sensorGenerator, mqttBridge, getLatestWeather } = deps;
+  const { farmId, farmEngine, sensorGenerator, mqttBridge, getLatestWeather, getVirtualClockMs } = deps;
   const router = Router();
 
   router.get('/simulation/state', (_req: Request, res: Response) => {
+    const virtualClock = new Date(getVirtualClockMs());
     res.status(200).json({
       farmId,
+      virtualClock: virtualClock.toISOString(),
+      isDaytime: isFieldDaytime(virtualClock),
       droughtMode: farmEngine.isDroughtMode(),
       mqttConnected: mqttBridge.isConnected(),
       totalSensors: sensorGenerator.getTotalSensorCount(),

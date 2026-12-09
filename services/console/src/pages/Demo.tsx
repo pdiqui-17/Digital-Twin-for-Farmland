@@ -3,7 +3,7 @@ import { api } from "../api";
 import { useData } from "../data";
 import { Card, Chip, ErrorNote, Note, PageHead } from "../components/ui";
 import { ZoneCard } from "../components/ZoneCard";
-import { FAULT_LABEL, SENSOR_TYPE_LABEL, ZONES, fmt, zoneShort } from "../lib/format";
+import { FAULT_LABEL, SENSOR_TYPE_LABEL, ZONES, fieldClockLabel, fmt, zoneShort } from "../lib/format";
 import type { FaultMode } from "../types";
 
 const FAULT_MODES: FaultMode[] = ["stuck", "out_of_range", "dropout", "drift"];
@@ -55,6 +55,11 @@ export function Demo() {
               onClick={() => act(sim?.droughtMode ? "Đã tắt hạn hán" : "Đã bật hạn hán", () => api.setDrought(!sim?.droughtMode))}
             ><i /></button>
           </div>
+          {sim?.virtualClock && (
+            <div className="muted small">
+              Giờ ruộng <strong className="num">{fieldClockLabel(sim.virtualClock)}</strong> · {sim.isDaytime ? "ngày" : "đêm"}
+            </div>
+          )}
           <h4>Thời tiết hiện tại</h4>
           {sim?.weather ? (
             <dl className="kv">

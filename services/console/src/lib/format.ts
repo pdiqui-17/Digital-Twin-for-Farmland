@@ -67,3 +67,7 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
 
 /** Mốc bắt đầu của khoảng `minutes` phút gần nhất. */
 export const sinceIso = (minutes: number, now = Date.now()) => new Date(now - minutes * 60_000).toISOString();
+
+/** Giờ ruộng HH:mm theo giờ Việt Nam, không phụ thuộc múi giờ máy người xem. */
+export const fieldClockLabel = (iso: string) =>
+  new Date(iso).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hour12: false });

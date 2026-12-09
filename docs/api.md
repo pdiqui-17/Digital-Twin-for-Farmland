@@ -299,6 +299,13 @@ API của simulator (Role A) để tạo tình huống:
 | Gỡ mọi lỗi | `POST :3001/simulation/faults` `{"clearAll": true}` |
 | Xem trạng thái vật lý | `GET :3001/simulation/state` |
 
+`GET :3001/simulation/state` có thêm giờ ruộng:
+
+- `virtualClock`: đồng hồ ảo mà thời tiết mô phỏng đang dùng (ISO 8601, UTC). Bắt đầu bằng giờ thật lúc simulator khởi động, mỗi nhịp tiến thêm `SIMULATOR_PHYSICS_MINUTES_PER_TICK` phút; simulator khởi động lại thì quay về giờ thật. Đây là giờ ruộng, khác `ts` của bản tin (luôn là giờ thật).
+- `isDaytime`: `true` khi giờ ruộng từ 6h đến hết 18h giờ Việt Nam, cùng quy tắc kịch bản hạn hán dùng để tăng nắng (ban ngày ánh sáng ≥ 65 000 lux, ban đêm 0). Bật hạn hán lúc ban ngày thì đất khô nhanh hơn nhiều.
+
+Console hiện giờ này ở khung Kịch bản (trang Điều khiển demo) và chân thanh bên; simulator bản cũ không có hai trường này thì console ẩn dòng giờ ruộng.
+
 Đừng tiêm lỗi vào cảm biến độ ẩm đất của zone đang test tưới: zone thành `unknown` và controller (đúng thiết kế) sẽ không tưới.
 
 ## 6. Giới hạn đã biết

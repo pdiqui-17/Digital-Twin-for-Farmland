@@ -128,6 +128,7 @@ async function bootstrap(): Promise<void> {
       sensorGenerator,
       mqttBridge,
       getLatestWeather: () => latestWeather,
+      getVirtualClockMs: () => virtualWeatherClockMs,
     }),
   );
 

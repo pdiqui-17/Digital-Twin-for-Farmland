@@ -26,6 +26,15 @@ interface OpenMeteoArchiveResponse {
 }
 
 /**
+ * Ban ngày theo giờ ruộng: 6h đến hết 18h giờ Việt Nam (UTC+7).
+ * Dùng chung cho kịch bản hạn hán (tăng nắng ban ngày) và GET /simulation/state.
+ */
+export function isFieldDaytime(date: Date): boolean {
+  const localHour = (date.getUTCHours() + 7) % 24;
+  return localHour >= 6 && localHour <= 18;
+}
+
+/**
  * Cung cấp thời tiết môi trường ngoài từ dữ liệu lịch sử Open-Meteo (miễn phí, không cần API key).
  * Tự động chuyển về mô hình chu kỳ ngày/đêm nội bộ nếu tắt mạng hoặc API không phản hồi.
  */
@@ -134,8 +143,7 @@ export class WeatherProvider {
   }
 
   private isDaytime(date: Date): boolean {
-    const localHour = (date.getUTCHours() + 7) % 24;
-    return localHour >= 6 && localHour <= 18;
+    return isFieldDaytime(date);
   }
 
   private async refreshHistoricalCache(): Promise<void> {
