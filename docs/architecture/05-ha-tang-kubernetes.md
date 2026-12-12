@@ -1,19 +1,23 @@
 # 5. Hạ tầng Kubernetes
 
-## 5.1. Hai môi trường, một bộ cấu hình
+## 5.1. Ba môi trường, một bộ cấu hình
 
-| | Local | Cloud |
-|---|---|---|
-| Cluster | k3d (k3s chạy trong Docker): 1 server + 2 agent | k3s trên 1 VM Azure (`farm-vm`), 4 vCPU / 8 GB khuyến nghị |
-| Tạo cluster | `deploy/scripts/k3d-up.sh` | Cài k3s bằng script chính thức, `--tls-san <ip>` |
-| Image | Build tại máy, `k3d image import` (`build-images.sh --k3d farm`) | CI push lên GHCR `ghcr.io/pdiqui-17/dtf-*:<sha>` |
-| Values | `values-local.yaml` | `values-cloud.yaml` |
-| Ingress | `*.localhost` qua HTTP, cổng do k3d map (8080 hoặc 8088) | `*.20.194.24.143.sslip.io` qua HTTPS (Let's Encrypt) |
-| Tốc độ mô phỏng | Tick 1 s (300×) | Tick 5 s (60×) |
-| HPA processor | Tắt | Bật (1–4 pod) |
+| | Local | Cloud (VM) | AKS |
+|---|---|---|---|
+| Cluster | k3d (k3s chạy trong Docker): 1 server + 2 agent | k3s trên 1 VM Azure (`farm-vm`, Korea Central), 4 vCPU / 8 GB | **Azure Kubernetes Service** (Japan East): 2–3 node `Standard_B2s_v2` (2 vCPU / 8 GB) trong VM Scale Set |
+| Control plane | Trong container k3d | **Chung VM** với ứng dụng | **Azure quản lý**, tách khỏi node (gói Free) |
+| Tạo cluster | `deploy/scripts/k3d-up.sh` | Cài k3s bằng script chính thức, `--tls-san <ip>` | `deploy/scripts/aks-up.sh` |
+| Image | Build tại máy, `k3d image import` | CI push lên GHCR `ghcr.io/pdiqui-17/dtf-*:<sha>` | Như cloud |
+| Values | `values-local.yaml` | `values-cloud.yaml` | `values-aks.yaml` (cả `farm-twin` và `farm-infra`) |
+| Cổng vào | `*.localhost` qua HTTP | ServiceLB của k3s (IP của VM), HTTPS `*.20.194.24.143.sslip.io` | **Azure Load Balancer** + Traefik 2 replica, IP tĩnh, HTTPS `*.<ip>.sslip.io` |
+| Lưu trữ PVC | `local-path` (thư mục trên node) | `local-path` | **Azure Disk** `managed-csi` (ổ mạng, chuyển node được) |
+| Tốc độ mô phỏng | Tick 1 s (300×) | Tick 5 s (60×) | Tick 5 s (60×) |
+| Co giãn pod (HPA processor) | Tắt | Bật (1–4 pod) | Bật (1–4 pod) |
+| **Co giãn máy** | Không | Không (1 VM) | **Cluster Autoscaler** 2–3 node |
 
-Cả hai dùng **cùng Helm chart và cùng script** `deploy/scripts/deploy.sh local|cloud [sha]`, chỉ khác file values.
-Điều này đảm bảo thứ chạy trên máy cũng là thứ chạy trên cloud.
+Cả ba dùng **cùng Helm chart và cùng script** `deploy/scripts/deploy.sh local|cloud|aks [sha]`, chỉ khác file values.
+Điều này đảm bảo thứ chạy trên máy cũng là thứ chạy trên cloud. Môi trường AKS được thêm sau nhận xét "chạy một VM là
+rủi ro, cần cơ chế co giãn ở mức máy" (xem [5.8](#58-aks-co-giãn-và-chịu-lỗi-ở-mức-máy)).
 
 ## 5.2. Bố cục cluster
 
@@ -65,6 +69,10 @@ flowchart TB
 | `monitoring` | Prometheus, Grafana, kube-state-metrics, node-exporter | Helm `kube-prometheus-stack` |
 | `cert-manager` | cert-manager | Helm `jetstack/cert-manager` (deploy.sh tự cài nếu chưa có) |
 | `kube-system` | Traefik, CoreDNS, metrics-server, local-path | Có sẵn trong k3s |
+| `traefik` *(chỉ AKS)* | Traefik 2 replica, Service `LoadBalancer` | Helm `traefik/traefik` 43.2.0 (`deploy.sh aks` tự cài) |
+
+Trên AKS, `kube-system` do Azure quản lý (CoreDNS, metrics-server, CSI driver của Azure Disk, kube-proxy); Traefik
+không có sẵn nên nằm ở namespace riêng.
 
 ## 5.3. Hai Helm chart
 
@@ -79,6 +87,11 @@ flowchart TB
 
 StatefulSet cho mỗi pod một tên cố định (`kafka-0`) và gắn đúng ổ đĩa của nó khi được tạo lại, nên dữ liệu không mất khi
 pod bị xóa hay node khởi động lại.
+
+**Ổ đĩa đi theo môi trường** (`storageClass` trong values): `local-path` là thư mục trên chính node, nên pod hạ tầng bị
+"ghim" vào node đó; trên AKS dùng `managed-csi` (Azure Disk), node chết thì Azure tháo ổ và gắn sang node mới cùng
+pod. Ổ ext4 mới có thư mục `lost+found` ở gốc, nên TimescaleDB (`PGDATA`), Kafka (`KAFKA_LOG_DIRS`) và MinIO
+(`minio.dataSubPath` trên AKS) ghi vào thư mục con.
 
 **`farm-twin`**: các service ứng dụng, sinh từ **một danh sách** `services:` trong `values.yaml`. Mỗi mục tạo ra
 Deployment + Service (+ HPA nếu bật). Thêm một service mới chỉ cần thêm một mục.
@@ -122,8 +135,12 @@ nên có tên miền để cấp HTTPS mà không cần mua domain.
 `readinessProbe` `/readyz` (chưa sẵn sàng thì không nhận traffic). `/readyz` kiểm tra phụ thuộc thật: ví dụ processor chỉ
 ready khi MQTT, Kafka, DB, MinIO đều kết nối được; controller chỉ ready sau tick đầu tiên thành công.
 
-**HPA** (processor trên cloud): giữ CPU trung bình ≈ 70 % của request (100m), 1–4 pod. Trần 4 = số partition Kafka,
-vì consumer thứ 5 sẽ không được chia partition nào. metrics-server cung cấp số liệu CPU.
+**HPA** (processor trên cloud và AKS): giữ CPU trung bình ≈ 70 % của request (100m), 1–4 pod. Trần 4 = số partition
+Kafka, vì consumer thứ 5 sẽ không được chia partition nào. metrics-server cung cấp số liệu CPU.
+
+**Cluster Autoscaler** (chỉ AKS): HPA chỉ thêm pod; khi node không còn chỗ (theo `requests`), pod mới nằm `Pending` và
+Cluster Autoscaler yêu cầu VM Scale Set thêm VM. Node rảnh quá 5 phút thì bị thu hồi. Hai tầng này nối với nhau bằng
+`resources.requests`: requests đặt sai thì HPA tính sai và Cluster Autoscaler xếp sai.
 
 **Resource requests/limits** đặt cho mọi container: requests dùng để xếp lịch và tính HPA, limits bộ nhớ chặn rò rỉ làm
 sập cả node. Tổng requests của 6 service ứng dụng chỉ khoảng 0,36 CPU và 560 MiB RAM; phần nặng là Kafka, TimescaleDB và stack giám sát.
@@ -144,4 +161,44 @@ flowchart LR
 - Hạ tầng phải Ready trước khi cài ứng dụng, tránh service khởi động lỗi hàng loạt.
 - Deploy theo **SHA commit** (không phải `latest`) để mỗi lần deploy chỉ đúng một phiên bản và có thể quay lại.
 
-Xóa sạch: `helm -n farm uninstall farm-twin farm-infra && kubectl delete ns farm`.
+Với `aks`, trước bước 2 có thêm bước **Traefik + Azure Load Balancer**: script chờ Azure cấp IP cho Service
+`LoadBalancer`, rồi thay `__INGRESS_IP__` trong các file values bằng IP đó (tên miền `*.<ip>.sslip.io`), và tự apply
+ClusterIssuer Let's Encrypt sau bước cert-manager.
+
+Xóa sạch: `helm -n farm uninstall farm-twin farm-infra && kubectl delete ns farm`. AKS: `az group delete -n farm-rg`.
+
+## 5.8. AKS: co giãn và chịu lỗi ở mức máy
+
+VM k3s có hai giới hạn: **máy chết thì cả hệ thống chết** (control plane, ứng dụng, dữ liệu cùng một VM) và **HPA chỉ
+thêm pod trong cùng máy** (trần là 4 vCPU của VM). Môi trường AKS giải quyết bằng các cơ chế sau, Helm chart giữ nguyên:
+
+```mermaid
+flowchart TB
+    I((Internet)) --> LB[Azure Load Balancer<br/>IP tĩnh farm-aks-ingress-ip]
+    subgraph AKS["AKS (control plane do Azure quản lý)"]
+        CA[Cluster Autoscaler]
+        subgraph VMSS["VM Scale Set: 2–3 node"]
+            N1[node 1<br/>traefik, processor, ...]
+            N2[node 2<br/>traefik, kafka-0, ...]
+            N3[node 3<br/>thêm khi có pod Pending]
+        end
+    end
+    LB --> N1 & N2
+    CA -. thêm / bớt VM .-> VMSS
+    D[(Azure Disk<br/>managed-csi)] -. gắn theo pod .-> N2
+```
+
+| Cơ chế | Cấu hình | Tác dụng |
+|---|---|---|
+| Control plane managed | `az aks create --tier free` | Azure lo API server, etcd, nâng cấp; không nằm chung máy với ứng dụng |
+| Cluster Autoscaler | `--enable-cluster-autoscaler --min-count 2 --max-count 3`, `scale-down-unneeded-time=5m` | Pod `Pending` thì thêm VM; node rảnh thì thu hồi |
+| Azure Load Balancer | Service `LoadBalancer` của Traefik, annotation `azure-pip-name` | Cổng vào managed, chia traffic tới các node; IP tĩnh giữ nguyên khi cài lại |
+| Traefik 2 replica | `deploy/traefik/values-aks.yaml`: `topologySpreadConstraints`, PodDisruptionBudget `minAvailable: 1` | Một node chết hoặc bị thu hồi vẫn còn cổng vào |
+| Trải replica | `spreadAcrossNodes: true` (chart `farm-twin`) | Replica của cùng service ưu tiên nằm khác node |
+| Azure Disk | `storageClass: managed-csi` | StatefulSet chuyển node mà không mất dữ liệu |
+
+**Ràng buộc của subscription Azure for Students** (gặp khi triển khai): chỉ cho phép một số vùng (`japaneast`,
+`koreacentral`, ...); quota 6 vCPU mỗi vùng, dòng B thế hệ 1 (`BS Family`) chỉ 4 vCPU nên dùng dòng `Bsv2`. Với 3 node × 2
+vCPU, cluster dùng hết quota của vùng. Chi tiết và cách tạo ở [deploy/README.md](../../deploy/README.md#chạy-trên-aks-nhiều-node-tự-co-giãn).
+
+Số liệu đo co giãn máy và chịu lỗi máy: [tài liệu 8, mục 8.8–8.9](08-danh-gia-thuc-nghiem.md#88-s5-co-giãn-máy-cluster-autoscaler-aks).

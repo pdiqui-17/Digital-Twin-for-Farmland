@@ -102,11 +102,14 @@ báo MAE/RMSE.
 
 ## 4.4. Thời gian mô phỏng
 
-| Biến | Cloud | Local |
+| Biến | Cloud, AKS | Local |
 |---|---|---|
 | `SIMULATOR_TICK_INTERVAL_MS` | 5000 | 1000 |
 | `SIMULATOR_PHYSICS_MINUTES_PER_TICK` | 5 | 5 |
 | Hệ số tăng tốc | 60× | 300× |
+
+Cùng số cảm biến, tick 1 s cho tải gấp 5 lần tick 5 s (mỗi cảm biến một bản tin mỗi tick). Kịch bản S5 vì vậy đặt tải theo
+msg/s và tự quy ra số cảm biến ảo theo tick của cluster.
 
 Hai biến này nằm trong **ConfigMap dùng chung** (`farm-twin-config`), nên simulator, twin-service và controller luôn
 tính cùng một hệ số. `ts` trong bản tin luôn là giờ thật; chỉ mô hình vật lý và các tham số "giờ ruộng" bị tăng tốc.

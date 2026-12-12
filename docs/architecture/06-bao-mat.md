@@ -30,6 +30,15 @@ flowchart LR
 
 Mọi thứ khác (broker MQTT, Kafka, CSDL, MinIO, API điều khiển simulator/controller) chỉ có **ClusterIP**, không ra Internet.
 
+**Trên AKS** bề mặt gần như giống hệt, khác ở:
+
+| Thành phần | AKS |
+|---|---|
+| Cổng 80/443 | Azure Load Balancer (IP tĩnh) → Traefik 2 replica; cùng Ingress, TLS, Basic Auth như VM |
+| API server | Do Azure quản lý (endpoint công khai, TLS); kubeconfig dùng tài khoản local với chứng chỉ client. File kubeconfig là toàn quyền trên cluster, chỉ để trong GitHub Environment `aks` |
+| SSH vào node | Không mở ra Internet (node nằm trong VNet do AKS tạo) |
+| Hệ điều hành node | Azure cung cấp node image đã vá |
+
 ## 6.2. MQTT: ba lớp
 
 | Lớp | Cơ chế | Cấu hình |
@@ -99,3 +108,5 @@ Giới hạn: TLS một chiều (client xác minh broker). Thiết bị xác th�
 | Cổng 6443 mở cho IP cố định; CI của GitHub không có IP cố định | Self-hosted runner trên VM hoặc GitOps (Argo CD kéo từ trong cluster) |
 | Mosquitto không tự nạp lại chứng chỉ sau khi gia hạn | `rollout restart statefulset/mosquitto` hoặc dùng công cụ tự restart khi Secret đổi |
 | Chưa quét lỗ hổng image | Thêm bước Trivy vào CI |
+| Ingress twin mở `path: /` nên `/metrics` công khai | Chỉ mở `/zones`, `/stream`, `/stats` cho host công khai, hoặc chặn `/metrics` bằng Middleware |
+| AKS: API server mở công khai, kubeconfig tài khoản local | Bật `--api-server-authorized-ip-ranges`, chuyển sang Microsoft Entra ID + RBAC |

@@ -1,8 +1,20 @@
 # 8. Đánh giá thực nghiệm
 
-Bốn kịch bản trong [`load-test/`](../../load-test/README.md) đo bằng số liệu các lợi ích mà Kubernetes mang lại cho hệ
-thống: **co giãn tự động**, **tự phục hồi**, **cập nhật không gián đoạn**, cùng năng lực xử lý và các nút thắt.
-Báo cáo đầy đủ (bảng, biểu đồ) sinh tự động: [`load-test/results/k3d-local/REPORT.md`](../../load-test/results/k3d-local/REPORT.md).
+Sáu kịch bản trong [`load-test/`](../../load-test/README.md) đo bằng số liệu các lợi ích mà Kubernetes mang lại cho hệ
+thống: **co giãn tự động** (pod và máy), **tự phục hồi** (pod và máy), **cập nhật không gián đoạn**, cùng năng lực xử lý
+và các nút thắt.
+
+| Kịch bản | Mức | Môi trường | Mục |
+|---|---|---|---|
+| S1 Tăng tải theo bậc | pod | k3d | 8.2 |
+| S2 HPA tắt / bật | pod | k3d | 8.3 |
+| S3 Xóa pod | pod | k3d | 8.4 |
+| S4 Rolling update | pod | k3d | 8.5 |
+| S5 Cluster Autoscaler | **máy** | AKS | 8.8 |
+| S6 Node rời cluster | **máy** | AKS | 8.9 |
+
+Báo cáo đầy đủ (bảng, biểu đồ) sinh tự động: [`k3d-local/REPORT.md`](../../load-test/results/k3d-local/REPORT.md) (S1–S4),
+[`aks-20261212-2340/REPORT.md`](../../load-test/results/aks-20261212-2340/REPORT.md) (S5–S6).
 
 ## 8.1. Môi trường đo
 
@@ -16,6 +28,16 @@ Báo cáo đầy đủ (bảng, biểu đồ) sinh tự động: [`load-test/res
 
 Số tuyệt đối phụ thuộc phần cứng laptop. Nên đọc kết quả theo **so sánh tương đối** (1 pod và 4 pod, RollingUpdate và
 Recreate). Có thể chạy lại cùng script trên cloud bằng `--context farm-cloud --yes`.
+
+Hai kịch bản mức máy **S5, S6** (mục 8.8, 8.9) cần cluster nhiều node nên đo trên **AKS**:
+
+| Mục | Giá trị |
+|---|---|
+| Cluster | AKS `farm-aks` (Japan East), 2 node `Standard_B2s_v2` (2 vCPU / 8 GB), Cluster Autoscaler 2–3 node |
+| Phiên bản | Nhánh `c/aks` (chart như `main`, thêm values AKS), image `main` |
+| Chu kỳ simulator | 5 s (tăng tốc 60×) |
+| Thời gian | 12–13/12/2026 |
+| Kết quả | [`load-test/results/aks-20261212-2340/REPORT.md`](../../load-test/results/aks-20261212-2340/REPORT.md) |
 
 ## 8.2. S1: năng lực của một pod processor
 
@@ -43,7 +65,11 @@ xychart-beta
 - Độ trễ nền khoảng 1 s là do processor **gom lô ghi DB mỗi 1 s**, không phải do quá tải. Ở tải cao, lô đầy (50 dòng) sớm
   hơn nên p50 lại giảm.
 - **Nút thắt là twin-service**, không phải pipeline: từ khoảng 400 msg/s, độ trễ của twin tăng liên tục (53 s rồi 129 s).
-  twin-service chỉ có 1 replica và xử lý được khoảng 300 msg/s (xem 8.6).
+  twin-service chỉ có 1 replica và đọc Kafka **từng bản tin một**, mỗi bản tin hai lần gọi CSDL (`SELECT` rồi `upsert`
+  `twin_state`).
+- **Năng lực của twin là ước lượng, không đo trực tiếp.** Suy ngược từ độ trễ ở bậc 416 msg/s ra khoảng 300 msg/s; cùng
+  cách tính ở bậc 1016 msg/s ra 500–650 msg/s (kafkajs lấy lô lớn hơn khi hàng đợi dài). Phát biểu chắc chắn được là
+  "twin không theo kịp từ khoảng 400 msg/s". Muốn có con số chính xác: thêm `rate(twin_readings_applied_total)` vào S1.
 
 ## 8.3. S2: autoscaling (HPA)
 
@@ -142,7 +168,10 @@ image mới).
 
 | Phát hiện | Bằng chứng | Đề xuất |
 |---|---|---|
-| **twin-service xử lý khoảng 300 msg/s, 1 replica** | S1: độ trễ twin 53 s ở 416 msg/s, 129 s ở 1016 msg/s. Sau S2, twin tụt hậu tới ~37 phút | Ghi DB theo lô thay vì upsert mỗi bản tin; scale theo partition (mỗi pod một nhóm khu) và phát SSE qua pub/sub để mọi pod đều có đủ cập nhật |
+| **twin-service không theo kịp từ ~400 msg/s, 1 replica** | S1: độ trễ twin 53 s ở 416 msg/s, 129 s ở 1016 msg/s. Sau S2, twin tụt hậu tới ~37 phút. S6 drain: twin bị đuổi khỏi node là API mất 164 s | Ghi DB theo lô thay vì upsert mỗi bản tin; scale theo partition (mỗi pod một nhóm khu) và phát SSE qua pub/sub để chạy ≥ 2 replica |
+| **processor kẹt ~10 phút sau khi Kafka vắng ~5 phút** | S6 stop: Kafka chạy lại ở 354 s nhưng processor không đọc `telemetry.raw` tới ~976 s, dù pod processor không bị ảnh hưởng (lịch sử Prometheus). S3 (Kafka vắng 14 s) thì phục hồi 36 s | Tái hiện trên k3d (`kubectl scale sts kafka --replicas=0` 5 phút) để đọc log kafkajs; đặt `retry`/`restartOnFailure` của consumer, hoặc để `/readyz`/liveness của processor phản ánh consumer chết để Kubernetes restart pod |
+| **Pod quá tải bị liveness giết, HPA mất số liệu** | S5: pod processor giới hạn 600m bị throttle 59 % thời gian, khởi động lại 4 lần (không phải OOM); HPA tới 291 s mới lên 2 pod. S2 với limit 200m cũng vậy | Liveness probe khoan dung hơn (`timeoutSeconds`, `failureThreshold`), tách health check khỏi vòng xử lý; không đặt CPU limit quá sát mức dùng |
+| **StatefulSet không tự chuyển node khi VM chết đột ngột** | S6 stop: Kafka, Mosquitto chỉ chạy lại sau khi gắn taint `out-of-service` | Đúng thiết kế của Kubernetes (tránh hai bản cùng ghi một ổ). Production: Kafka 3 broker RF 3 (mất 1 broker vẫn chạy); quy trình vận hành có bước xác nhận node chết |
 | **Service của vai B không xử lý SIGTERM** | S3 twin: dữ liệu mất 63 s; S4 Recreate: chờ 30 s để pod cũ tắt | Bắt SIGTERM: ngừng nhận request, `consumer.disconnect()` (hàm đã có ở `twin-service/src/ingest.ts`), đóng MQTT/DB rồi thoát |
 | Kafka phục hồi 36 s | S3 | Chấp nhận với 1 broker; production dùng 3 broker, RF 3 |
 | Số đo QoS 0 mất khi broker/processor gián đoạn | S3 | QoS 1 + phiên bền nếu không chấp nhận mất số đo |
@@ -150,9 +179,91 @@ image mới).
 
 ## 8.7. Tóm tắt
 
-| Lợi ích của Kubernetes | Kết quả đo |
+| Lợi ích của Kubernetes | Kịch bản | Kết quả đo |
+|---|---|---|
+| Co giãn pod | S2 (k3d) | 1 → 4 pod trong khoảng 15 s; từ 44 % lên 100 % tải; p95 từ ≥ 10 s xuống 1,1 s |
+| **Co giãn máy** | S5 (AKS) | 2 → 3 node tự động: pod Pending ở 416 s, VM mới 64 s sau; 4 pod chạy, ghi DB vượt tải; hết tải thì thu hồi về 2 node |
+| Tự phục hồi pod | S3 (k3d) | 6/6 thành phần tự phục hồi; pod mới Ready trong 6–14 s; API twin 100 % khi thành phần khác chết |
+| **Chịu lỗi máy** | S6 (AKS) | drain: 5/5 thành phần chạy lại trên node khác trong 171 s, Azure Disk chuyển theo, Autoscaler tự thêm node thay thế; VM tắt đột ngột: Kafka, Mosquitto chạy lại sau 354 s (cần xác nhận node chết) |
+| Cập nhật không gián đoạn | S4 (k3d) | 0 request lỗi với RollingUpdate, so với 76 % lỗi và 59 s gián đoạn khi dùng Recreate |
+| Quan sát được | tất cả | Mọi số liệu lấy từ Prometheus, metrics của chính service và Kubernetes API, không cần công cụ ngoài |
+
+## 8.8. S5: co giãn máy (Cluster Autoscaler, AKS)
+
+**Câu hỏi:** khi các máy hiện có không còn chỗ cho pod mà HPA yêu cầu, cluster có tự thêm máy không, và có tự bớt khi hết
+tải không?
+
+**Cách làm** (`python load-test/run.py ... s5`):
+
+1. Tạm đặt processor `requests = limits = 600m` CPU (pod "cỡ lớn"): 2 node chỉ còn chỗ cho khoảng 2 pod như vậy.
+2. Bơm tải ~2000 msg/s (2496 cảm biến ảo mỗi khu ở tick 5 s), HPA 1–4 pod.
+3. Lấy mẫu mỗi 10 s: số node, pod processor (Ready / mong muốn / Pending), dòng ghi DB.
+4. Hết tải: trả request về 100m, chờ processor xả hàng đợi, bỏ tồn đọng của twin, chờ Cluster Autoscaler thu hồi node.
+
+**Kết quả** (mốc tính từ lúc bật tải):
+
+| Mốc | Thời điểm |
 |---|---|
-| Co giãn tự động | 1 → 4 pod trong khoảng 15 s; từ 44 % lên 100 % tải; p95 từ ≥ 10 s xuống 1,1 s |
-| Tự phục hồi | 6/6 thành phần tự phục hồi; pod mới Ready trong 6–14 s; API twin 100 % khi thành phần khác chết |
-| Cập nhật không gián đoạn | 0 request lỗi với RollingUpdate, so với 76 % lỗi và 59 s gián đoạn khi dùng Recreate |
-| Quan sát được | Mọi số liệu trên lấy từ Prometheus và metrics của chính service, không cần công cụ ngoài |
+| HPA lên 2 pod | 291 s |
+| Pod thứ 3 `Pending` (hết chỗ trên 2 node) | 416 s |
+| VM thứ 3 xuất hiện trong cluster | 480 s (**64 s** sau khi có pod Pending) |
+| Node mới Ready, 4 pod chạy, ghi DB 2283 dòng/s (> tải, đang xả tồn đọng) | muộn nhất 597 s |
+| Node thừa bắt đầu bị thu hồi / về 2 node | ~923 s / 1119 s |
+
+```mermaid
+xychart-beta
+  title "S5: node Ready và pod processor theo thời gian (s)"
+  x-axis ["7", "81", "156", "229", "304", "379", "416", "454", "597", "794", "989", "1119"]
+  y-axis "số lượng" 0 --> 5
+  bar [2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 2, 2]
+  line [1, 0, 1, 0, 1, 2, 2, 2, 4, 4, 4, 2]
+```
+
+*cột: node Ready · đường: pod processor Ready*
+
+**Kết luận:**
+
+- **Co giãn hai tầng hoạt động mà không ai thao tác:** HPA tăng pod theo CPU; pod không xếp được chỗ thì Cluster
+  Autoscaler thêm VM vào VM Scale Set; hết tải thì HPA giảm pod và VM thừa bị thu hồi (tiết kiệm chi phí).
+- Thêm VM mất khoảng 1–3 phút (tạo VM, cài node, kéo image), chậm hơn nhiều so với thêm pod (khoảng 15 s). Kafka làm
+  bộ đệm trong lúc chờ nên không mất dữ liệu, chỉ đến trễ.
+- **HPA chậm ở giai đoạn đầu** (291 s mới lên 2 pod): pod quá tải bị CPU throttle, liveness probe giết 4 lần, mỗi lần
+  restart HPA mất số liệu CPU. Đây là phát hiện về cấu hình probe/limit (8.6), không phải giới hạn của Autoscaler.
+- Mốc 597 s là "muộn nhất": trong khoảng 480–597 s script đang khôi phục tải nên không lấy mẫu. Lần chạy sau giữ tải 900 s.
+
+## 8.9. S6: một máy rời cluster (AKS)
+
+**Câu hỏi:** khi một VM rời cluster, các thành phần trên đó có chạy lại ở VM khác không, dữ liệu trên ổ đĩa có theo
+không, người dùng bị ảnh hưởng bao lâu?
+
+**Cách làm** (`python load-test/run.py ... s6`): chọn node đang chạy `kafka-0`, mỗi giây gọi `GET /zones` qua Ingress
+để đo API và độ mới của dữ liệu, chạy hai lượt:
+
+- **drain**: `kubectl drain`, pod được đuổi gọn gàng, như bảo trì có kế hoạch hoặc Cluster Autoscaler thu hồi node.
+- **stop**: `az vmss stop --skip-shutdown`, VM tắt đột ngột như máy hỏng. Kubernetes chờ node mất liên lạc mới đuổi pod
+  Deployment; pod StatefulSet **không** được tạo lại khi chưa chắc VM cũ đã tắt (hai bản cùng ghi một ổ sẽ hỏng dữ liệu),
+  nên script mô phỏng người vận hành xác nhận bằng taint `node.kubernetes.io/out-of-service` sau 120 s NotReady.
+
+**Kết quả:**
+
+| | drain (bảo trì) | stop (VM chết đột ngột) |
+|---|---|---|
+| Thành phần trên node | 5: controller, console, twin-service, mosquitto, kafka | 2: mosquitto, kafka |
+| Node NotReady | — | 67 s |
+| Taint out-of-service | — | 187 s |
+| Autoscaler thêm node thay thế | 73 s | có (node mới nhận kafka, mosquitto) |
+| Chạy lại trên node khác | controller 14 s, console 21 s, mosquitto 131 s, kafka 144 s, twin 171 s | mosquitto 334 s, kafka 354 s |
+| Ổ Azure Disk chuyển theo pod | ✅ | ✅ |
+| API twin khả dụng | 20,5 % (gián đoạn 164 s) | 99,6 % (twin ở node khác) |
+| Dữ liệu chảy lại | 168 s | 976 s |
+
+**Kết luận:**
+
+- **Mọi thành phần đều chạy lại trên máy khác**, StatefulSet mang theo ổ Azure Disk nên Kafka và Mosquitto giữ nguyên
+  dữ liệu. Với k3s một VM, trường hợp này là mất toàn bộ hệ thống.
+- **Cluster Autoscaler thay máy:** node còn lại không đủ chỗ cho mọi pod, pod `Pending` làm Autoscaler tự thêm VM
+  (73 s sau khi drain). Không ai thao tác.
+- **Bảo trì có kế hoạch nhanh hơn hỏng đột ngột nhiều** (171 s so với 354 s), vì Kubernetes biết chắc pod cũ đã dừng.
+- **Điểm yếu lộ ra:** twin-service 1 replica nên API mất 164 s khi node của nó bị rút; StatefulSet cần xác nhận node chết;
+  processor kẹt ~10 phút sau khi Kafka vắng ~5 phút (8.6). Đây là việc cần làm tiếp ở tầng ứng dụng, Kubernetes đã
+  làm đúng phần của nó.

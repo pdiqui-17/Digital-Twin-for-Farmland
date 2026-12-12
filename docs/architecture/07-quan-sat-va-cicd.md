@@ -59,16 +59,16 @@ flowchart LR
 
 **CI** (`.github/workflows/ci.yml`):
 
-- **PR**: chỉ kiểm tra (test của mọi workspace, typecheck, `helm lint` cho cả hai môi trường). Không build image.
+- **PR**: chỉ kiểm tra (test của mọi workspace, typecheck, `helm lint` cho ba bộ values local, cloud, aks). Không build image.
 - **Push vào main**: kiểm tra, rồi build 7 image (simulator, processor, twin-service, controller, analytics, console,
   db-migrate) bằng matrix chạy song song, có cache. Tag = **SHA commit** và `latest`.
 
 **CD** (`.github/workflows/deploy.yml`):
 
-- Chạy tay (`workflow_dispatch`) để không tự ghi đè hệ thống đang demo. Input `tag` = SHA cần deploy.
-- `concurrency: deploy-cloud`: không cho hai lần deploy chồng nhau.
-- Kubeconfig và `.env` lấy từ GitHub Environment secrets, bị xóa cuối job.
-- Chạy đúng `deploy.sh cloud <sha>`, giống hệt khi chạy từ máy.
+- Chạy tay (`workflow_dispatch`) để không tự ghi đè hệ thống đang demo. Input `target` = `cloud` (VM k3s) hoặc `aks`, `tag` = SHA cần deploy.
+- `concurrency: deploy-<target>`: không cho hai lần deploy chồng nhau lên cùng cluster.
+- Kubeconfig và `.env` lấy từ GitHub Environment cùng tên với target (`cloud`, `aks`), bị xóa cuối job.
+- Chạy đúng `deploy.sh <target> <sha>`, giống hệt khi chạy từ máy.
 
 **Vì sao deploy theo SHA:** node chỉ pull image khi tag mới. Dùng `latest` thì node có sẵn bản `latest` cũ và sẽ không
 kéo bản mới (`imagePullPolicy: IfNotPresent`). SHA cũng cho biết chính xác phiên bản nào đang chạy và cho phép quay lại.
@@ -82,4 +82,5 @@ lấy từ commit hiện tại).
 |---|---|
 | `npm run infra:up` + `npm run dev:<service>` | Sửa code một service, chạy nhanh không cần K8s |
 | `npm run dev -w @digital-twin/console` | Sửa giao diện; Vite proxy `/api/*` tới Ingress k3d |
-| k3d + `deploy.sh local` | Thử như thật: Helm, Ingress, probe, TLS, HPA, thực nghiệm |
+| k3d + `deploy.sh local` | Thử như thật: Helm, Ingress, probe, TLS, HPA, thực nghiệm S1–S4 |
+| AKS + `deploy.sh aks` | Nhiều node: Cluster Autoscaler, chuyển node, thực nghiệm S5–S6. `az aks stop` khi không dùng |

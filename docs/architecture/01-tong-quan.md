@@ -11,7 +11,7 @@ Hệ thống cần:
 3. **Điều khiển tự động** (vòng khép kín): khu khô thì mở van, đủ ẩm thì đóng, có xác nhận từ thiết bị.
 4. **Dự báo** độ ẩm vài giờ tới và **mô phỏng what-if** các lịch tưới khác nhau.
 5. **Cảnh báo** khi đất khô, khô nguy cấp, cảm biến lỗi, nguy cơ nấm, van không phản hồi.
-6. Chạy trên **hạ tầng cloud** có khả năng co giãn, tự phục hồi, bảo mật và giám sát.
+6. Chạy trên **hạ tầng cloud** có khả năng co giãn (pod và máy), tự phục hồi, bảo mật và giám sát.
 
 Dữ liệu là **mô phỏng**: không có cảm biến thật. Simulator mô phỏng vật lý đất hai lớp và dùng thời tiết lịch sử thật
 từ Open-Meteo (Lâm Đồng). Chi tiết ở [tài liệu 4](04-mo-hinh-twin-va-phan-tich.md).
@@ -90,7 +90,7 @@ flowchart TB
 | CSDL chuỗi thời gian | TimescaleDB 2.17 (PostgreSQL 16) | Hypertable, nén, retention, continuous aggregate |
 | Lưu trữ đối tượng | MinIO (tương thích S3) | Kho dữ liệu thô |
 | Container | Docker (multi-stage, image nhỏ, chạy non-root) | 7 image: 6 service + Job migrate |
-| Điều phối | Kubernetes: k3d (local), k3s (VM Azure) | Helm chart `farm-infra`, `farm-twin` |
+| Điều phối | Kubernetes: k3d (local), k3s (VM Azure), **AKS** (nhiều node, Cluster Autoscaler) | Helm chart `farm-infra`, `farm-twin`; khác nhau chỉ ở file values |
 | Ingress / TLS | Traefik, cert-manager (Let's Encrypt + CA nội bộ) | |
 | Quan sát | kube-prometheus-stack (Prometheus, Grafana) | ServiceMonitor tự thu `/metrics` |
 | CI/CD | GitHub Actions, GHCR | Test, lint chart, build image theo SHA, deploy tay |
@@ -121,6 +121,6 @@ digital-twin-for-farmland/
 |---|---|
 | Nông trại / khu | `farm-01`, 4 khu `zone-A..D` (cà chua, xà lách, ớt chuông, dâu) |
 | Cảm biến | 16 cảm biến thật (`s-{A..D}-{moisture,temp,humidity,light}`), thêm cảm biến ảo khi load test |
-| Chu kỳ gửi | `SIMULATOR_TICK_INTERVAL_MS`: 5 s (cloud), 1 s (local) |
-| Tăng tốc thời gian | Mỗi tick = 5 phút vật lý, tức 60× (cloud) hoặc 300× (local) |
+| Chu kỳ gửi | `SIMULATOR_TICK_INTERVAL_MS`: 5 s (cloud, AKS), 1 s (local) |
+| Tăng tốc thời gian | Mỗi tick = 5 phút vật lý, tức 60× (cloud, AKS) hoặc 300× (local) |
 | Lưu trữ | Số đo thô giữ 30 ngày (nén sau 7 ngày), tổng hợp theo giờ giữ 365 ngày |
