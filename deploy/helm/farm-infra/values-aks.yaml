@@ -1,0 +1,11 @@
+# AKS: ghi đè cho chart farm-infra (deploy.sh aks tự thêm file này sau values.yaml).
+#
+# Ổ đĩa mạng Azure Disk thay cho local-path (thư mục trên một máy). Node chết hoặc bị Cluster Autoscaler
+# thu hồi thì Azure tháo ổ và gắn sang node mới, StatefulSet tạo lại kafka-0 / timescaledb-0 ở đó với
+# nguyên dữ liệu. managed-csi = Standard SSD LRS, có sẵn trong mọi cluster AKS.
+# StorageClass của PVC không đổi được sau khi tạo: chỉ áp dụng cho cluster mới.
+storageClass: managed-csi
+
+minio:
+  # Ổ ext4 mới có thư mục lost+found ở gốc; MinIO coi mọi thư mục trong /data là bucket nên ghi vào thư mục con
+  dataSubPath: minio

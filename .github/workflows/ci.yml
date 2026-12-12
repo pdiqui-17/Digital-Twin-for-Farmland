@@ -28,8 +28,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
       - run: helm lint deploy/helm/farm-infra
+      - run: helm lint deploy/helm/farm-infra -f deploy/helm/farm-infra/values-aks.yaml
       - run: |
-          for env in local cloud; do
+          for env in local cloud aks; do
             helm lint deploy/helm/farm-twin -f deploy/helm/farm-twin/values.yaml -f deploy/helm/farm-twin/values-$env.yaml
           done
 

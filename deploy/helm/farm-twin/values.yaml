@@ -180,6 +180,9 @@ serviceMonitor:
   interval: 15s
   labels: {}
 
+# Cluster nhiều node (AKS): trải replica của mỗi service lên các node khác nhau khi có thể
+spreadAcrossNodes: false
+
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 1000

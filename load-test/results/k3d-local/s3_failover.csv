@@ -1,0 +1,7 @@
+component,pod_deleted,pod_ready_s,data_interrupted,data_recovered_s,max_data_gap_s,twin_api_checks,twin_api_failed,twin_api_availability_pct
+processor,processor-6d5cd9cdd8-4wgnj,6.0,có,6.0,6.0,80,0,100.0
+twin-service,twin-service-7c7678789d-22bdl,6.1,có,63.1,33.5,80,5,93.8
+controller,controller-97dfd97df-hkqzm,7.2,không,0.0,1.7,80,0,100.0
+simulator,simulator-665687849d-m5slq,7.3,có,5.1,5.1,81,0,100.0
+mosquitto,mosquitto-0,5.8,có,7.9,7.8,80,0,100.0
+kafka,kafka-0,13.9,có,36.1,36.1,85,0,100.0

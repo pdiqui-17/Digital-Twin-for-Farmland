@@ -71,6 +71,9 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+              {{- with $v.dataSubPath }}
+              subPath: {{ . }}
+              {{- end }}
   volumeClaimTemplates:
     - metadata:
         name: data

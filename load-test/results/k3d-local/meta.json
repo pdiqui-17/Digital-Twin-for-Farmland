@@ -1,0 +1,40 @@
+{
+  "context": "k3d-farm",
+  "twin_url": "http://127.0.0.1:8088",
+  "started": "2026-12-07 23:08:01",
+  "client": "Windows-10-10.0.26300-SP0",
+  "nodes": [
+    {
+      "name": "k3d-farm-agent-0",
+      "cpu": "20",
+      "memory": "12054372Ki"
+    },
+    {
+      "name": "k3d-farm-agent-1",
+      "cpu": "20",
+      "memory": "12054372Ki"
+    },
+    {
+      "name": "k3d-farm-server-0",
+      "cpu": "20",
+      "memory": "12054372Ki"
+    }
+  ],
+  "tick_interval_s": 1.0,
+  "args": {
+    "context": "k3d-farm",
+    "namespace": "farm",
+    "twin_url": "http://127.0.0.1:8088",
+    "twin_host": null,
+    "out": "load-test/results/k3d-local",
+    "yes": false,
+    "steps": "0,25,100,250",
+    "warmup": 45,
+    "window": 90,
+    "hpa_virtual": 250,
+    "hpa_duration": 300,
+    "hpa_cpu_limit": "400m",
+    "targets": "processor,twin-service,controller,simulator,mosquitto,kafka"
+  },
+  "finished": "2026-12-08 01:03:01"
+}
