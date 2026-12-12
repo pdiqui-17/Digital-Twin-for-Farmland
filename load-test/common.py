@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import json
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -20,6 +21,18 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
+
+
+def _ssl_context() -> ssl.SSLContext:
+    """CA của certifi nếu có: kho CA của Python trên Windows có thể thiếu gốc mới của Let's Encrypt (ISRG Root YR)."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
+SSL_CTX = _ssl_context()
 
 
 def log(msg: str) -> None:
@@ -76,32 +89,42 @@ class Env:
                 data = json.load(r)["data"]["result"]
         except Exception as e:  # Prometheus tạm lỗi: không làm hỏng cả thí nghiệm
             log(f"  ! Prometheus lỗi: {e}")
+            # Pod Prometheus chuyển node (S6) làm port-forward chết: mở lại cho lần gọi sau
+            if self._pf is not None and self._pf.poll() is not None:
+                self._start_pf()
             return None
         if not data:
             return None
         v = float(data[0]["value"][1])
         return None if v != v else v  # NaN
 
-    @contextmanager
-    def prometheus(self) -> Iterator[None]:
+    _pf: subprocess.Popen | None = None
+
+    def _start_pf(self) -> None:
         port = free_port()
         cmd = ["kubectl", "--context", self.context, "-n", self.monitoring_ns, "port-forward",
                "svc/kube-prometheus-stack-prometheus", f"{port}:9090"]
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._pf = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.prom_url = f"http://127.0.0.1:{port}"
+        for _ in range(40):
+            try:
+                with urllib.request.urlopen(f"{self.prom_url}/-/ready", timeout=2):
+                    log(f"Prometheus: {self.prom_url}")
+                    return
+            except Exception:
+                time.sleep(0.5)
+        log("  ! chưa port-forward được Prometheus")
+
+    @contextmanager
+    def prometheus(self) -> Iterator[None]:
+        self._start_pf()
+        if self._pf is not None and self._pf.poll() is not None:
+            raise RuntimeError("Không port-forward được Prometheus (đã cài kube-prometheus-stack chưa?)")
         try:
-            for _ in range(40):
-                try:
-                    with urllib.request.urlopen(f"{self.prom_url}/-/ready", timeout=2):
-                        break
-                except Exception:
-                    time.sleep(0.5)
-            else:
-                raise RuntimeError("Không port-forward được Prometheus (đã cài kube-prometheus-stack chưa?)")
-            log(f"Prometheus: {self.prom_url}")
             yield
         finally:
-            proc.terminate()
+            if self._pf is not None:
+                self._pf.terminate()
 
     # ---------- HTTP qua Ingress ----------
     def twin_get(self, path: str, timeout: float = 5.0) -> tuple[int, Any, float]:
@@ -111,7 +134,7 @@ class Env:
             req.add_header("Host", self.twin_host)
         t = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as r:
                 body = r.read()
                 code = r.status
         except urllib.error.HTTPError as e:

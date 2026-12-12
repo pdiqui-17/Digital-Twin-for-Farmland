@@ -156,6 +156,65 @@ def _s4(d: Path) -> str:
     return "\n".join(s)
 
 
+def _s5(d: Path) -> str:
+    rows = read_csv(d / "s5_cluster_autoscale.csv")
+    if not rows:
+        return ""
+    sm = (read_csv(d / "s5_summary.csv") or [{}])[0]
+    ev = [("first_pending_s", "Pod processor đầu tiên Pending (hết chỗ trên node cũ)"),
+          ("node_added_s", "Node mới xuất hiện trong cluster"), ("node_ready_s", "Node mới Ready"),
+          ("all_running_s", "Mọi pod processor HPA yêu cầu đều chạy"),
+          ("throughput_ok_s", "Ghi DB đạt ≥ 95 % tải"), ("load_end_s", "Hết tải, bắt đầu thu hẹp"),
+          ("node_removed_s", "Node thừa bị thu hồi")]
+    load = [r for r in rows if r["phase"] == "load"]
+    s = ["## S5. Co giãn máy: Cluster Autoscaler\n",
+         f"Tải {sm.get('expected_msg_s', '?')} msg/s. Pod processor đặt request = limit = {sm.get('processor_cpu', '?')} CPU "
+         "để 4 pod không vừa các node sẵn có: HPA tăng số pod theo CPU, pod không xếp được chỗ thì `Pending`, "
+         "Cluster Autoscaler thấy pod Pending thì thêm VM vào VM Scale Set. Hết tải thì HPA giảm pod, node thừa bị thu hồi.\n",
+         f"Node: {sm.get('nodes_before', '?')} → tối đa {sm.get('nodes_max', '?')}; pod processor tối đa "
+         f"{sm.get('processor_max', '?')}.\n",
+         _table([{"ev": name, "t": sm.get(k) or "—"} for k, name in ev], [("ev", "Mốc"), ("t", "Thời điểm (s)")]),
+         "Mốc tính từ lúc bật tải. Script lấy mẫu mỗi 10 s trong pha tải và 30 s trong pha thu hẹp; lúc khôi phục "
+         "tải không lấy mẫu, nên mốc rơi vào khoảng đó là \"muộn nhất tại\".\n"]
+    if load:
+        xs = [r["t_s"] for r in load]
+        s.append(_chart("S5: số node và pod processor", xs,
+                        [("bar", "node Ready", [_f(r.get("nodes_ready")) for r in load]),
+                         ("line", "pod processor Ready", [_f(r.get("processor_ready")) for r in load]),
+                         ("line", "pod Pending", [_f(r.get("processor_pending")) for r in load])], "số lượng"))
+        s.append(_chart("S5: ghi DB so với tải", xs,
+                        [("line", "ghi DB dòng/s", [_f(r.get("db_rows_s")) for r in load]),
+                         ("line", "tải msg/s", [_f(r.get("expected_msg_s")) for r in load])], "msg/s"))
+    return "\n".join(s)
+
+
+def _s6(d: Path) -> str:
+    summ = read_csv(d / "s6_summary.csv")
+    if not summ:
+        return ""
+    comp = read_csv(d / "s6_node_failure.csv")
+    title = {"drain": "drain: bảo trì có kế hoạch", "stop": "stop: VM tắt đột ngột"}
+    s = ["## S6. Một node rời cluster\n",
+         "Node chạy `kafka-0` bị đưa ra khi hệ thống đang chạy. **drain**: pod được đuổi gọn (như bảo trì hoặc "
+         "Cluster Autoscaler thu hồi node). **stop**: VM tắt đột ngột, không báo trước (như máy hỏng). "
+         "Đo thời gian từng thành phần chạy lại trên node khác, API twin và dữ liệu.\n",
+         "Với **stop**, Kubernetes đợi node mất liên lạc 5 phút rồi mới đuổi pod của Deployment; pod của StatefulSet "
+         "không được tạo lại khi chưa chắc node cũ đã tắt (tránh hai bản cùng ghi một ổ), nên script mô phỏng người "
+         "vận hành gắn taint `node.kubernetes.io/out-of-service` (mốc \"out-of-service\").\n",
+         _table(summ, [("mode", "Mode"), ("components", "Thành phần trên node"), ("recovered", "Đã chạy lại"),
+                       ("node_notready_s", "Node NotReady (s)"), ("out_of_service_s", "out-of-service (s)"),
+                       ("node_added_s", "Thêm node (s)"), ("all_recovered_s", "Tất cả chạy lại (s)"),
+                       ("api_availability_pct", "API twin (%)"), ("api_downtime_s", "API gián đoạn (s)"),
+                       ("data_recovered_s", "Dữ liệu phục hồi (s)")])]
+    for mode in ("drain", "stop"):
+        rows = [r for r in comp if r.get("mode") == mode]
+        if rows:
+            s.append(f"### {title[mode]}\n")
+            s.append(_table(rows, [("component", "Thành phần"), ("kind", "Loại"),
+                                   ("recovered_s", "Chạy lại sau (s)"), ("new_node", "Node mới")]))
+    return "\n".join(s)
+
+
 def build(d: Path) -> Path:
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8")) if (d / "meta.json").exists() else {}
     nodes = meta.get("nodes", [])
@@ -167,7 +226,7 @@ def build(d: Path) -> Path:
             f"| Thời gian | {meta.get('started', '?')} → {meta.get('finished', '?')} |",
             f"| Máy chạy script | {meta.get('client', '?')} |", "",
             "Sinh bởi `load-test/run.py`. Ý nghĩa từng kịch bản: [load-test/README.md](../../README.md).\n"]
-    parts = [p for p in (_s1(d), _s2(d), _s3(d), _s4(d)) if p]
+    parts = [p for p in (_s1(d), _s2(d), _s3(d), _s4(d), _s5(d), _s6(d)) if p]
     out = d / "REPORT.md"
     out.write_text("\n".join(head) + "\n" + "\n\n".join(parts), encoding="utf-8")
     log(f"Báo cáo: {out}")

@@ -1,0 +1,8 @@
+mode,component,kind,recovered_s,new_node
+drain,console,Deployment,21,aks-nodepool1-13799903-vmss000000
+drain,controller,Deployment,14,aks-nodepool1-13799903-vmss000000
+drain,kafka,StatefulSet,144,aks-nodepool1-13799903-vmss000002
+drain,mosquitto,StatefulSet,131,aks-nodepool1-13799903-vmss000002
+drain,twin-service,Deployment,171,aks-nodepool1-13799903-vmss000000
+stop,kafka,StatefulSet,354,aks-nodepool1-13799903-vmss000003
+stop,mosquitto,StatefulSet,334,aks-nodepool1-13799903-vmss000003

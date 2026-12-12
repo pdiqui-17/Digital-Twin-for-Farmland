@@ -5,6 +5,7 @@ Ví dụ (từ gốc repo, Git Bash hoặc Linux):
   python load-test/run.py --context k3d-farm --twin-url http://127.0.0.1:8088 all
   python load-test/run.py --context k3d-farm --twin-url http://127.0.0.1:8088 s3
   python load-test/run.py --context farm-cloud --twin-url https://20.194.24.143.sslip.io --yes all
+  python load-test/run.py --context farm-aks --twin-url https://<ip>.sslip.io --yes s6   # rồi s5
   python load-test/run.py report load-test/results/<thư-mục>
 
 Xem load-test/README.md để biết mỗi kịch bản chứng minh điều gì.
@@ -26,6 +27,7 @@ for _s in (sys.stdout, sys.stderr):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
 import report  # noqa: E402
+import cluster_scenarios  # noqa: E402
 import scenarios  # noqa: E402
 from common import Env, log, require_safe_context  # noqa: E402
 
@@ -54,7 +56,17 @@ def main() -> None:
     # S3
     ap.add_argument("--targets", default="processor,twin-service,controller,simulator,mosquitto,kafka",
                     help="S3: thành phần sẽ bị xóa pod, theo thứ tự")
-    ap.add_argument("scenario", choices=["all", "s1", "s2", "s3", "s4", "report"])
+    # S5, S6: cluster nhiều node (AKS). Không nằm trong 'all'
+    ap.add_argument("--ca-rate", type=int, default=2000, help="S5: tải msg/s (tự quy ra cảm biến ảo theo tick)")
+    ap.add_argument("--ca-cpu", default="600m", help="S5: request = limit CPU tạm của processor (pod cỡ lớn)")
+    ap.add_argument("--ca-load", type=int, default=900, help="S5: giây giữ tải cao")
+    ap.add_argument("--ca-scaledown-timeout", type=int, default=1500, help="S5: giây tối đa chờ bớt node")
+    ap.add_argument("--s6-modes", default="drain,stop", help="S6: drain (bảo trì), stop (VM tắt đột ngột)")
+    ap.add_argument("--s6-node", default=None, help="S6: node bị đưa ra (mặc định node chạy kafka-0)")
+    ap.add_argument("--s6-timeout", type=int, default=1500, help="S6: giây tối đa chờ phục hồi mỗi mode")
+    ap.add_argument("--s6-oos-after", type=int, default=120,
+                    help="S6 stop: giây sau khi node NotReady thì taint out-of-service (-1 = không, chờ node sống lại)")
+    ap.add_argument("scenario", choices=["all", "s1", "s2", "s3", "s4", "s5", "s6", "report"])
     ap.add_argument("result_dir", nargs="?", help="Chỉ dùng với 'report'")
     a = ap.parse_args()
 
@@ -101,6 +113,11 @@ def main() -> None:
             scenarios.step_load(env, [int(x) for x in a.steps.split(",")], a.warmup, a.window)
         if "s2" in run:
             scenarios.hpa(env, a.hpa_virtual, a.hpa_duration, a.hpa_cpu_limit or None)
+        if "s6" in run:
+            for mode in [m.strip() for m in a.s6_modes.split(",") if m.strip()]:
+                cluster_scenarios.node_failure(env, mode, a.s6_node, a.s6_timeout, a.s6_oos_after)
+        if "s5" in run:
+            cluster_scenarios.cluster_autoscale(env, a.ca_rate, a.ca_cpu, a.ca_load, a.ca_scaledown_timeout)
     meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     report.build(out)

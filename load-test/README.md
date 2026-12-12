@@ -9,10 +9,23 @@ Markdown có bảng và biểu đồ. Phân tích kết quả: [docs/architectur
 | **S2** Autoscaling | Cùng tải cao, pha 1 khóa HPA ở 1 pod, pha 2 cho HPA tối đa 4 pod | **Co giãn tự động**: số pod tăng theo CPU, độ trễ giảm, theo kịp tải mà không ai can thiệp |
 | **S3** Tự phục hồi | Xóa pod của processor, twin-service, controller, simulator, mosquitto, kafka khi hệ thống đang chạy | **Tự phục hồi**: thời gian pod mới Ready, thời gian dữ liệu chảy lại, API twin vẫn phục vụ khi thành phần khác chết (cô lập lỗi) |
 | **S4** Cập nhật không gián đoạn | Bắn request liên tục vào twin-service trong lúc `rollout restart`; so RollingUpdate với Recreate | **Zero-downtime deploy**: RollingUpdate không mất request, Recreate có khoảng gián đoạn |
+| **S5** Co giãn máy *(AKS)* | Pod processor cỡ lớn (request = limit 600m) + tải ~2000 msg/s: HPA đòi 4 pod, node cũ hết chỗ | **Cluster Autoscaler**: pod Pending → thêm VM → pod chạy → hết tải thì thu hồi VM |
+| **S6** Node rời cluster *(nhiều node)* | Đưa node chạy `kafka-0` ra: `drain` (bảo trì) rồi `stop` (VM tắt đột ngột qua `az vmss stop --skip-shutdown`) | **Chịu lỗi mức máy**: thành phần chuyển sang node khác, ổ Azure Disk gắn lại, API và dữ liệu gián đoạn bao lâu |
+
+S5, S6 không nằm trong `all`; chạy riêng trên AKS (S6 trước, vì S5 bơm tải làm twin tồn đọng):
+
+```bash
+python load-test/run.py --context farm-aks --twin-url https://<ip>.sslip.io --yes --out load-test/results/aks s6
+python load-test/run.py --context farm-aks --twin-url https://<ip>.sslip.io --yes --out load-test/results/aks s5
+```
+
+S6 `stop` cần `az login` (tắt/bật VM của VM Scale Set). Kubernetes không tự tạo lại pod StatefulSet khi node mất liên lạc
+(không chắc node cũ đã tắt, hai bản cùng ghi một ổ sẽ hỏng dữ liệu), nên sau `--s6-oos-after` giây NotReady script gắn
+taint `node.kubernetes.io/out-of-service` như người vận hành xác nhận node đã chết. Kết thúc: gỡ taint, bật lại VM.
 
 ## Yêu cầu
 
-- Python 3.9+ (chỉ thư viện chuẩn), `kubectl` trỏ tới cluster đã deploy bằng `deploy/scripts/deploy.sh`.
+- Python 3.9+ (chỉ thư viện chuẩn; có `certifi` thì dùng bộ CA của nó cho HTTPS, cần trên Windows với chứng chỉ Let's Encrypt mới), `kubectl` trỏ tới cluster đã deploy bằng `deploy/scripts/deploy.sh`.
 - Đã cài monitoring (kube-prometheus-stack). Script tự `port-forward` Prometheus.
 - metrics-server (k3s có sẵn) để HPA đọc CPU.
 
@@ -55,6 +68,10 @@ python load-test/run.py report load-test/results/<thư-mục>
 | `--hpa-duration` | 300 | S2: giây mỗi pha |
 | `--hpa-cpu-limit` | `400m` | S2: CPU limit tạm cho processor (xem bên dưới). `''` để giữ nguyên |
 | `--targets` | `processor,twin-service,controller,simulator,mosquitto,kafka` | S3: thứ tự xóa pod |
+| `--ca-rate`, `--ca-cpu`, `--ca-load` | 2000, `600m`, 900 | S5: tải msg/s (script quy ra cảm biến ảo theo tick của cluster), request = limit CPU tạm của processor, giây giữ tải |
+| `--ca-scaledown-timeout` | 1500 | S5: giây tối đa chờ Cluster Autoscaler thu hồi node |
+| `--s6-modes`, `--s6-node` | `drain,stop`, node chạy `kafka-0` | S6: cách đưa node ra, node nào |
+| `--s6-timeout`, `--s6-oos-after` | 1500, 120 | S6: giây tối đa chờ phục hồi; giây NotReady trước khi taint out-of-service (`-1` = không) |
 
 **Vì sao S2 đặt CPU limit tạm?** Máy chạy thử có nhiều nhân, một pod Node.js không bị giới hạn CPU có thể xử lý hết tải
 mà simulator tạo ra, nên không thấy được lợi ích của việc thêm pod. Limit 400m (khoảng 2/3 lượng CPU mà 1 pod cần ở tải 1016 msg/s, xem S1) mô phỏng pod nhỏ (như trên VM cloud nhiều

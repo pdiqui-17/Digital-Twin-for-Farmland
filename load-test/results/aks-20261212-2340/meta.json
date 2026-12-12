@@ -1,0 +1,44 @@
+{
+  "context": "farm-aks",
+  "twin_url": "https://52.253.104.245.sslip.io",
+  "started": "2026-12-12 23:40:55",
+  "client": "Windows-10-10.0.26300-SP0",
+  "nodes": [
+    {
+      "name": "aks-nodepool1-13799903-vmss000000",
+      "cpu": "2",
+      "memory": "8126884Ki"
+    },
+    {
+      "name": "aks-nodepool1-13799903-vmss000003",
+      "cpu": "2",
+      "memory": "8126884Ki"
+    }
+  ],
+  "tick_interval_s": 5.0,
+  "args": {
+    "context": "farm-aks",
+    "namespace": "farm",
+    "twin_url": "https://52.253.104.245.sslip.io",
+    "twin_host": null,
+    "out": "load-test/results/aks-20261212-2340",
+    "yes": true,
+    "steps": "0,25,100,250",
+    "warmup": 45,
+    "window": 90,
+    "hpa_virtual": 250,
+    "hpa_duration": 300,
+    "hpa_cpu_limit": "400m",
+    "targets": "processor,twin-service,controller,simulator,mosquitto,kafka",
+    "ca_virtual": 500,
+    "ca_cpu": "600m",
+    "ca_load": 480,
+    "ca_scaledown_timeout": 1500,
+    "s6_modes": "drain,stop",
+    "s6_node": null,
+    "s6_timeout": 1500,
+    "s6_oos_after": 120,
+    "ca_rate": 2000
+  },
+  "finished": "2026-12-13 00:54:16"
+}
