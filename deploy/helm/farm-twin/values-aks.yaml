@@ -1,0 +1,49 @@
+# AKS nhiều node + Cluster Autoscaler (deploy/scripts/aks-up.sh rồi deploy/scripts/deploy.sh aks <sha>).
+# Image giống cloud (GHCR, tag = SHA). __INGRESS_IP__ được deploy.sh thay bằng IP public của
+# Azure Load Balancer trước Traefik, nên không phải sửa tay khi tạo cluster mới.
+#
+# Co giãn 2 tầng: HPA thêm pod processor theo CPU; khi node hết chỗ, pod Pending làm Cluster Autoscaler
+# thêm node. spreadAcrossNodes trải replica lên nhiều node để một node chết không mất hết.
+
+image:
+  registry: ghcr.io/pdiqui-17
+  tag: latest
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+spreadAcrossNodes: true
+
+services:
+  processor:
+    hpa:
+      enabled: true
+  # twin-service.hpa để tắt: xem ghi chú về SSE trong values.yaml trước khi bật
+  analytics:
+    persistence:
+      # Azure Disk: node chết thì ổ được gắn sang node mới cùng pod analytics
+      storageClass: managed-csi
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  hosts:
+    - host: __INGRESS_IP__.sslip.io
+      service: twin-service
+    # Console proxy được cả simulator/controller nên BẮT BUỘC đăng nhập (CONSOLE_PASSWORD trong .env)
+    - host: console.__INGRESS_IP__.sslip.io
+      service: console
+      basicAuth: true
+  tls:
+    - secretName: farm-twin-tls
+      hosts:
+        - __INGRESS_IP__.sslip.io
+    - secretName: console-tls
+      hosts:
+        - console.__INGRESS_IP__.sslip.io
+
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

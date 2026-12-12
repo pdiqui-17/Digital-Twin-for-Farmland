@@ -1,12 +1,20 @@
 # Deploy lên cluster cloud. Chạy tay (Actions > Deploy > Run workflow) để không tự động ghi đè lúc demo.
-# Cần GitHub Secrets:
-#   KUBECONFIG_B64 : base64 của kubeconfig k3s (server: trỏ về IP public của VM, cổng 6443 mở cho GitHub)
-#   DOTENV         : nội dung file .env dùng cho cloud (mật khẩu Postgres/MinIO, Telegram...)
+# Chọn target: cloud (k3s trên VM) hoặc aks (AKS nhiều node). Mỗi target là một GitHub Environment
+# cùng tên (Settings > Environments) chứa Secrets riêng:
+#   KUBECONFIG_B64 : base64 của kubeconfig
+#                    cloud: kubeconfig k3s (server: IP public của VM, cổng 6443 mở cho GitHub)
+#                    aks  : az aks get-credentials -g farm-rg -n farm-aks -f aks.kubeconfig; base64 -w0 aks.kubeconfig
+#   DOTENV         : nội dung file .env (mật khẩu Postgres/MinIO, Telegram...)
 name: Deploy
 
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: "Cluster đích"
+        type: choice
+        options: [cloud, aks]
+        default: cloud
       tag:
         description: "Image tag (SHA commit đã build trong CI). Để trống = SHA hiện tại"
         required: false
@@ -15,13 +23,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-cloud
+  group: deploy-${{ inputs.target || 'cloud' }}
   cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: cloud
+    environment: ${{ inputs.target || 'cloud' }}
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
@@ -36,7 +44,7 @@ jobs:
           chmod 600 ~/.kube/config
           printf '%s\n' "$DOTENV" > .env
       - name: Deploy
-        run: deploy/scripts/deploy.sh cloud "${{ inputs.tag || github.sha }}"
+        run: deploy/scripts/deploy.sh "${{ inputs.target || 'cloud' }}" "${{ inputs.tag || github.sha }}"
       - name: Xóa file nhạy cảm
         if: always()
         run: rm -f .env ~/.kube/config

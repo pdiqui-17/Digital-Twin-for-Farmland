@@ -42,6 +42,16 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml $root.Values.podSecurityContext | nindent 8 }}
+      {{- if $root.Values.spreadAcrossNodes }}
+      # Trải các replica của service này lên nhiều node: một node chết không mất hết replica
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $name }}
+      {{- end }}
       containers:
         - name: {{ $name }}
           image: {{ include "farm-twin.image" (dict "root" $root "name" $name) }}

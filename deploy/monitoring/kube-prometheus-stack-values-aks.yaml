@@ -1,0 +1,34 @@
+# Bổ sung cho AKS (deploy.sh aks tự thêm file này sau kube-prometheus-stack-values.yaml).
+# __INGRESS_IP__ được deploy.sh thay bằng IP của Azure Load Balancer trước Traefik.
+# Grafana có đăng nhập (user admin, mật khẩu trong Secret kube-prometheus-stack-grafana).
+grafana:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+    hosts:
+      - grafana.__INGRESS_IP__.sslip.io
+    tls:
+      - secretName: grafana-tls
+        hosts:
+          - grafana.__INGRESS_IP__.sslip.io
+  grafana.ini:
+    server:
+      root_url: https://grafana.__INGRESS_IP__.sslip.io
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
+
+prometheus:
+  prometheusSpec:
+    # Ổ Azure Disk cho dữ liệu Prometheus: pod chuyển node (Cluster Autoscaler bớt node) không mất lịch sử metrics
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: managed-csi
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi

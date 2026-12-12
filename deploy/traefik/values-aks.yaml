@@ -1,0 +1,51 @@
+# Traefik cho AKS (chart traefik/traefik). k3s có Traefik sẵn; AKS thì không nên deploy.sh aks cài bản này.
+#   helm upgrade --install traefik traefik/traefik --version 43.2.0 -n traefik --create-namespace -f deploy/traefik/values-aks.yaml
+# Viết theo schema của chart 43.x (deploy.sh cố định phiên bản; đổi TRAEFIK_CHART_VERSION thì kiểm tra lại schema).
+#
+# Khác với k3s 1 VM:
+#   - Service LoadBalancer -> Azure Load Balancer (managed) chia traffic tới các node
+#   - 2 replica trải trên 2 node + PodDisruptionBudget: một node chết hoặc bị Cluster Autoscaler
+#     thu hồi thì vẫn còn một Traefik nhận traffic
+
+deployment:
+  replicas: 2
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Mỗi node tối đa một replica khi có thể (ScheduleAnyway: thiếu node thì vẫn chạy chung)
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
+
+# Giữ tên IngressClass "traefik" như k3s: chart farm-twin, monitoring, ClusterIssuer đều dùng tên này
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+  name: traefik
+
+providers:
+  # Middleware basic-auth của console (traefik.io/v1alpha1) cần provider CRD
+  kubernetesCRD:
+    enabled: true
+  kubernetesIngress:
+    enabled: true
+    # Ghi IP của Load Balancer vào status của Ingress (kubectl get ingress hiện ADDRESS)
+    publishedService:
+      enabled: true
+
+service:
+  spec:
+    type: LoadBalancer
+  annotations:
+    # IP tĩnh do deploy/scripts/aks-up.sh tạo (cùng tên AKS_PIP_NAME). Bỏ dòng này = Azure cấp IP động.
+    service.beta.kubernetes.io/azure-pip-name: farm-aks-ingress-ip
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 256Mi }

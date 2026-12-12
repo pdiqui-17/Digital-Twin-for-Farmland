@@ -8,11 +8,15 @@ deploy/
 │   └── farm-twin/                  # 5 service + console + Job migrate + ConfigMap/Ingress/HPA/ServiceMonitor
 │       ├── values.yaml             # mặc định chung
 │       ├── values-local.yaml       # k3d trên máy cá nhân
-│       └── values-cloud.yaml       # k3s trên VM cloud
+│       ├── values-cloud.yaml       # k3s trên VM cloud
+│       └── values-aks.yaml         # AKS nhiều node (farm-infra cũng có values-aks.yaml)
 ├── monitoring/
-│   └── kube-prometheus-stack-values.yaml
+│   └── kube-prometheus-stack-values*.yaml
+├── traefik/
+│   └── values-aks.yaml             # Traefik sau Azure Load Balancer (AKS không có sẵn như k3s)
 └── scripts/
     ├── k3d-up.sh                   # tạo cluster local
+    ├── aks-up.sh                   # tạo cluster AKS + Cluster Autoscaler + IP tĩnh
     ├── build-images.sh             # build 7 image (5 service + console + db-migrate)
     ├── create-secrets.sh           # Secret từ .env (mật khẩu không vào Git)
     └── deploy.sh                   # dựng toàn bộ bằng 1 lệnh
@@ -65,7 +69,51 @@ Cấu hình tối thiểu 4 vCPU / 8 GB RAM, Ubuntu 22.04/24.04. Mở cổng 22,
 4. HTTPS cho Ingress (một lần): `deploy.sh` tự cài cert-manager nếu cluster chưa có; sau đó
    `kubectl apply -f deploy/helm/cluster-issuer.yaml` để tạo ClusterIssuer `letsencrypt-prod`.
 5. Deploy: `deploy/scripts/deploy.sh cloud <sha>`, hoặc chạy workflow **Deploy** trên GitHub
-   (cần secret `KUBECONFIG_B64`, `DOTENV`).
+   (target `cloud`, cần secret `KUBECONFIG_B64`, `DOTENV` trong GitHub Environment `cloud`).
+
+## Chạy trên AKS (nhiều node, tự co giãn)
+
+VM k3s ở trên là một máy: máy chết thì cả hệ thống chết, quá tải thì HPA chỉ thêm pod trong cùng máy.
+Môi trường `aks` dùng cùng 2 chart và cùng image GHCR, thêm hai tầng co giãn:
+
+| Tầng | Cơ chế | Kích hoạt |
+|---|---|---|
+| Pod | HPA processor 1→4 (như cloud) | CPU trung bình > 70 % request |
+| Node | **Cluster Autoscaler** trên VM Scale Set, 2→3 node (`AKS_MIN_NODES`/`AKS_MAX_NODES`) | Có pod `Pending` vì hết CPU/RAM; node rảnh > 5 phút thì bớt |
+
+Khác với `cloud`:
+
+| | cloud (k3s 1 VM) | aks |
+|---|---|---|
+| Cổng vào | ServiceLB của k3s, IP của VM | **Azure Load Balancer** + Traefik 2 replica (PodDisruptionBudget), IP tĩnh `farm-aks-ingress-ip` |
+| Lưu trữ PVC | `local-path` (thư mục trên máy) | **Azure Disk** `managed-csi`: node chết thì ổ được gắn sang node mới cùng pod |
+| Phân bố pod | 1 máy | `spreadAcrossNodes: true` trải replica lên các node |
+| Host | sửa tay trong values-cloud | `__INGRESS_IP__` trong values-aks được `deploy.sh` thay bằng IP của Load Balancer |
+| ClusterIssuer | apply tay một lần | `deploy.sh aks` tự apply |
+
+Các bước (Git Bash, đã `az login`):
+
+```bash
+az vm list-usage --location japaneast -o table | grep -E "Total Regional|Bsv2"   # quota đủ cho MAX node?
+deploy/scripts/aks-up.sh                 # 5-10 phút; in IP và URL, đặt context kubectl = farm-aks
+deploy/scripts/deploy.sh aks <sha>       # image của commit đã build trong CI
+kubectl get nodes; kubectl -n farm get pods -o wide   # pod nằm trên nhiều node
+```
+
+- URL: `https://<ip>.sslip.io` (twin), `https://console.<ip>.sslip.io`, `https://grafana.<ip>.sslip.io`.
+- Mặc định node `Standard_B2s_v2` (2 vCPU / 8 GB, quota "Standard Bsv2 Family"; dòng B burstable: chạy load test dài có thể hết credit CPU).
+  Đổi bằng `AKS_NODE_SIZE`, vùng bằng `AKS_LOCATION` (mặc định `japaneast`; Azure for Students chỉ cho phép một số vùng, xem bằng `az policy assignment list --disable-scope-strict-match`). Không đủ quota thì deallocate VM k3s cũ hoặc giảm `AKS_MAX_NODES`.
+- GitHub Actions: tạo Environment `aks` có `KUBECONFIG_B64`
+  (`az aks get-credentials -g farm-rg -n farm-aks -f aks.kubeconfig && base64 -w0 aks.kubeconfig`) và `DOTENV`,
+  rồi chạy workflow **Deploy** với target `aks`.
+- Tiết kiệm credit: `az aks stop -g farm-rg -n farm-aks` (tắt mọi node), `az aks start ...` trước khi demo; IP tĩnh giữ nguyên.
+- Xem co giãn node: `kubectl get nodes -w`, `kubectl get events -A --field-selector reason=TriggeredScaleUp`,
+  `kubectl -n kube-system describe configmap cluster-autoscaler-status`. Cluster Autoscaler chạy trong control plane
+  do Azure quản lý nên không có pod để xem log.
+- Xóa hẳn: `az group delete -n farm-rg` (xóa cả cluster, node, ổ đĩa, IP).
+
+Giới hạn còn lại (thêm node không tự giải quyết): twin-service vẫn 1 replica, Kafka 1 broker và TimescaleDB 1 bản
+(node chứa chúng chết thì chờ Azure gắn ổ sang node khác, vài phút). Production: Kafka 3 broker RF 3, PostgreSQL managed.
 
 ## Console
 
